@@ -256,7 +256,7 @@ or the GitHub shortcode: `:red hea` → ❤️. Enter copies.
 ## Clipboard
 
 `clip` shows your clipboard history, newest first, images included. Text after `clip ` fuzzy
-searches it. Enter copies the entry again. The pane on the right shows the selected entry in full:
+searches it. Enter copies the entry again; **Shift+Enter pastes it** (Linux, see below). The pane on the right shows the selected entry in full:
 the whole text, scrollable and wrapped, or the image.
 
 Entries are grouped by when you copied them: Today, Yesterday, 3 days ago, Last week… Pinned
@@ -285,6 +285,18 @@ Ctrl+F pins an entry. zunder saves its content (text in `favorites.json`, images
 `~/.local/share/zunder/clips`), so it stays even after the history drops it. Pinned clips sit at the
 top of `clip` and on the start screen with your other favorites; Enter copies them again, Ctrl+F
 unpins.
+
+### Pasting (Linux)
+
+Shift+Enter puts the entry on the clipboard, closes zunder, goes back to the window that was active
+before zunder opened and presses Ctrl+V there. In terminals (kitty, foot, alacritty, wezterm,
+ghostty, konsole, gnome-terminal) it presses Ctrl+Shift+V instead. This uses `hyprctl dispatch
+sendshortcut`, which works with the classic and the Lua Hyprland config; if that fails and `wtype` is
+installed, zunder falls back to it. The footer shows which key does what.
+
+The `clip_paste` setting picks the key: `shift-enter` (default), `enter` (plain Enter pastes,
+Shift+Enter only copies) or `off` (copy only). It also works on pinned clips. On Windows and macOS
+clips are only copied for now: paste with Ctrl+V or Cmd+V.
 
 ## Shell
 

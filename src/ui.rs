@@ -66,6 +66,8 @@ struct State {
     tiles: Vec<Tile>,
     /// Ctrl+K: the action menu of an item is showing instead of the results.
     menu: Option<Menu>,
+    /// The window that was active when zunder opened: where `clip` pastes to (address, class).
+    prev_window: Option<(String, String)>,
 }
 
 /// What Ctrl+K opened, and what to go back to.
@@ -100,6 +102,7 @@ struct Ui {
     status: gtk::Label,
     /// Which provider took over the prompt: `calc`, `time`, `clip` …; hidden otherwise.
     chip: gtk::Label,
+    footer: gtk::Box,
     preview: Preview,
     switcher: gtk::Box,
     /// The grid, or one titled grid per workspace in the overview.
@@ -278,6 +281,37 @@ fn load_css() {
     }
 }
 
+const KEYS: [(&str, &str); 6] =
+    [("↵", "open"), ("^K", "actions"), ("^F", "favorite"), ("^B", "keybind"), ("^,", "settings"), ("esc", "close")];
+
+fn fill_footer(footer: &gtk::Box, keys: &[(String, &str)]) {
+    clear(footer);
+    for (key, desc) in keys {
+        footer.append(&label(key, "key"));
+        footer.append(&label(desc, "desc"));
+    }
+}
+
+/// The footer under `clip`: how Enter and Shift+Enter behave with the `clip_paste` setting.
+fn clip_keys() -> Vec<(String, &'static str)> {
+    let mut keys: Vec<(String, &str)> = match (crate::platform::CAN_PASTE, config::get().clip_paste.as_str()) {
+        (true, "enter") => vec![("↵".into(), "paste"), ("⇧↵".into(), "copy")],
+        (true, "shift-enter") => vec![("↵".into(), "copy"), ("⇧↵".into(), "paste")],
+        _ => vec![("↵".into(), "copy")],
+    };
+    keys.extend([("^F".to_owned(), "pin"), ("^K".to_owned(), "actions"), ("esc".to_owned(), "close")]);
+    keys
+}
+
+/// Whether Enter (with or without Shift) pastes a clip under the `clip_paste` setting.
+fn clip_pastes(mode: &str, shift: bool) -> bool {
+    match mode {
+        "enter" => !shift,
+        "off" => false,
+        _ => shift,
+    }
+}
+
 fn label(text: &str, class: &str) -> gtk::Label {
     let l = gtk::Label::new(Some(text));
     l.add_css_class(class);
@@ -321,10 +355,7 @@ impl Ui {
 
         let footer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         footer.add_css_class("footer");
-        for (key, desc) in [("↵", "open"), ("^K", "actions"), ("^F", "favorite"), ("^B", "keybind"), ("^,", "settings"), ("esc", "close")] {
-            footer.append(&label(key, "key"));
-            footer.append(&label(desc, "desc"));
-        }
+        fill_footer(&footer, &KEYS.map(|(k, d)| (k.to_owned(), d)));
 
         let preview = Preview::new();
         let body = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -373,6 +404,7 @@ impl Ui {
             scroll,
             status,
             chip,
+            footer: footer.clone(),
             preview,
             switcher,
             groups,
@@ -395,6 +427,7 @@ impl Ui {
                 strip: false,
                 tiles: Vec::new(),
                 menu: None,
+                prev_window: None,
             }),
             plugin_tx,
             live: Arc::new(AtomicU64::new(0)),
@@ -516,7 +549,7 @@ impl Ui {
                 gdk::Key::p if ctrl => ui.step(-1),
                 gdk::Key::Return | gdk::Key::KP_Enter => {
                     let i = ui.state.borrow().selected;
-                    ui.activate(i);
+                    ui.activate_with(i, mods.contains(gdk::ModifierType::SHIFT_MASK));
                 }
                 _ => return glib::Propagation::Proceed,
             }
@@ -676,6 +709,11 @@ impl Ui {
             s.had_focus = false;
             s.menu = None;
             s.windows = windows::list();
+            // the window that was active before: the one `clip` pastes into
+            s.prev_window = (!switch)
+                .then(|| s.windows.iter().filter(|w| w.mapped && w.focus >= 0).min_by_key(|w| w.focus))
+                .flatten()
+                .map(|w| (w.address.clone(), w.class.clone()));
             timing("windows", started);
             crate::providers::setup::reset();
             if !switch {
@@ -805,6 +843,17 @@ impl Ui {
         let mut items = Vec::new();
         let mut rows = Vec::new();
         let chip = sections.first().map(|s| mode(&s.title)).unwrap_or_default();
+        let query = self.entry.text();
+        let clip = self.state.borrow().menu.is_none() && (query == "clip" || query.starts_with("clip "));
+        if clip != self.list.has_css_class("clip") {
+            if clip {
+                self.list.add_css_class("clip");
+                fill_footer(&self.footer, &clip_keys());
+            } else {
+                self.list.remove_css_class("clip");
+                fill_footer(&self.footer, &KEYS.map(|(k, d)| (k.to_owned(), d)));
+            }
+        }
         self.chip.set_text(chip);
         self.chip.set_visible(!chip.is_empty());
         for (n, section) in sections.into_iter().enumerate() {
@@ -1123,6 +1172,11 @@ impl Ui {
     }
 
     fn activate(self: &Rc<Self>, i: usize) {
+        self.activate_with(i, false);
+    }
+
+    /// `shift`: Shift was held with Enter, which pastes a clip when `clip_paste` says so.
+    fn activate_with(self: &Rc<Self>, i: usize, shift: bool) {
         let Some(item) = self.state.borrow().items.get(i).cloned() else { return };
         if let crate::item::Action::Set { key, .. } = &item.action
             && let Some(target) = self.state.borrow().menu.as_ref().map(|m| m.item.clone())
@@ -1161,11 +1215,22 @@ impl Ui {
         if item.action.keeps_open() {
             return;
         }
+        let paste = {
+            let s = self.state.borrow();
+            let mode = config::get().clip_paste.clone();
+            let wanted = crate::providers::clipboard::is_clip(&item) && clip_pastes(&mode, shift);
+            wanted.then(|| s.prev_window.clone()).flatten().filter(|_| crate::platform::CAN_PASTE && s.menu.is_none())
+        };
         self.hide();
         self.state.borrow_mut().engine.history.bump(&item.id);
         store::log_launch(&item);
         // run after the surface is gone so focus lands where the action puts it
-        glib::idle_add_local_once(move || item.action.execute());
+        glib::idle_add_local_once(move || {
+            item.action.execute();
+            if let Some((address, class)) = paste {
+                crate::platform::paste(&address, &class);
+            }
+        });
     }
 }
 
@@ -1903,6 +1968,14 @@ fn item_row(item: &Item) -> (gtk::ListBoxRow, gtk::Label) {
 mod tests {
     use super::{combo, gdk};
     use gdk::ModifierType as M;
+
+    #[test]
+    fn clip_paste_modes() {
+        use super::clip_pastes;
+        assert!(clip_pastes("shift-enter", true) && !clip_pastes("shift-enter", false));
+        assert!(clip_pastes("enter", false) && !clip_pastes("enter", true));
+        assert!(!clip_pastes("off", true) && !clip_pastes("off", false));
+    }
 
     #[test]
     fn builds_hyprland_combos() {

@@ -49,6 +49,8 @@ pub struct Config {
     pub clipboard_history: bool,
     /// Windows: Win+V opens zunder's clipboard history instead of the Windows one.
     pub win_v: bool,
+    /// Pasting from `clip` (Linux): "shift-enter", "enter" (plain Enter pastes) or "off" (copy only).
+    pub clip_paste: String,
     /// Sync config, favorites, themes, plugins and keybinds through a private GitHub gist.
     pub sync: bool,
     /// Values for plugin `@zunder.setting`s, by plugin file stem: `[plugins.github] token = "…"`.
@@ -78,6 +80,7 @@ impl Default for Config {
             hide_windows: Vec::new(),
             update_check: true,
             tray: true,
+            clip_paste: "shift-enter".into(),
             clipboard_history: true,
             win_v: true,
             sync: true,
@@ -168,6 +171,8 @@ pub const SETTINGS: &[Setting] = &[
     Setting { key: "update_check", group: "General", title: "Check for updates", help: "once a day, shows a note on the start screen" },
     Setting { key: "sync", group: "Account", title: "Sync", help: "config, favorites, themes and plugins through a private gist, needs GitHub login" },
     Setting { key: "tray", group: "General", title: "Tray icon", help: "shows zunder runs; menu with open, settings, reload, quit" },
+    #[cfg(target_os = "linux")]
+    Setting { key: "clip_paste", group: "General", title: "Paste from clipboard", help: "shift-enter, enter or off: paste into the previous window instead of only copying" },
     #[cfg(not(target_os = "linux"))]
     Setting { key: "clipboard_history", group: "General", title: "Clipboard history", help: "remembers what you copy for `clip`, skips passwords" },
     #[cfg(windows)]
@@ -179,6 +184,7 @@ pub const SETTINGS: &[Setting] = &[
 pub fn choices(key: &str) -> Option<Vec<String>> {
     match key {
         "theme" => Some(crate::theme::names()),
+        "clip_paste" => Some(["shift-enter", "enter", "off"].map(String::from).to_vec()),
         _ => None,
     }
 }

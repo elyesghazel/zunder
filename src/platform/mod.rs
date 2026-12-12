@@ -10,6 +10,7 @@
 //! | `scan_apps`          | installed applications                                     |
 //! | `open` / `copy`      | open a file or URL / put text on the clipboard             |
 //! | `copy_image`         | put a PNG file on the clipboard                            |
+//! | `paste`              | Ctrl+V into the previous window (Linux only)               |
 //! | `run_in_terminal`    | run a command in a terminal that stays open                |
 //! | `terminal_command`   | wrap an app's command so it runs in a terminal             |
 //! | `system_commands`    | lock, sleep, restart…                                      |
@@ -79,6 +80,13 @@ mod clipboard;
 pub use clipboard::{copy, copy_image};
 #[cfg(any(windows, test))]
 mod dib;
+
+/// Paste into the window that was active before zunder opened: Linux only for now, so Shift+Enter
+/// on Windows and macOS copies like Enter.
+#[cfg(not(target_os = "linux"))]
+pub const CAN_PASTE: bool = false;
+#[cfg(not(target_os = "linux"))]
+pub fn paste(_address: &str, _class: &str) {}
 
 /// An entry for the System section.
 pub struct SystemCommand {
