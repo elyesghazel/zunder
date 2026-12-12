@@ -339,8 +339,7 @@ fn api(token: &str, method: &str, url: &str, body: Option<&serde_json::Value>) -
     cmd.args(["-sS", "-m", "30", "-X", method, "-K", "-", "-w", "\n%{http_code}", url]);
     let body_file = match body {
         Some(json) => {
-            let path = std::env::temp_dir().join(format!("zunder-sync-{}.json", std::process::id()));
-            fs::write(&path, json.to_string()).map_err(|e| format!("can't write {}: {e}", path.display()))?;
+            let path = body_file(json.to_string().as_bytes()).map_err(|e| format!("can't write the request for GitHub: {e}"))?;
             cmd.arg("--data-binary").arg(format!("@{}", path.display()));
             Some(path)
         }
@@ -369,6 +368,29 @@ fn api(token: &str, method: &str, url: &str, body: Option<&serde_json::Value>) -
         let _ = fs::remove_file(path);
     }
     result
+}
+
+/// A new file in the temp dir with a request body for curl: a fresh name each time (the server's
+/// timer and "Sync now" can run at once), readable only by this user (it holds the synced files),
+/// and never an existing file or link someone else put there.
+fn body_file(bytes: &[u8]) -> std::io::Result<PathBuf> {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or_default();
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("zunder-sync-{}-{seq}-{nanos:08x}.json", std::process::id()));
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut f = opts.open(&path)?;
+    if let Err(e) = f.write_all(bytes) {
+        let _ = fs::remove_file(&path);
+        return Err(e);
+    }
+    Ok(path)
 }
 
 fn api_ok(token: &str, method: &str, url: &str, body: Option<&serde_json::Value>) -> Result<Vec<u8>, String> {
@@ -1048,6 +1070,25 @@ mod tests {
         fs::write(&m.path, format!("[{app}]")).unwrap();
         assert_eq!(read_local(&m).unwrap(), format!("[{app}]"));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The body went to the same `zunder-sync-<pid>.json` for every request of a process, so a
+    /// "Sync now" during the server's own sync could send the other one's files, and it was
+    /// readable by every user on the machine.
+    #[test]
+    fn request_bodies_are_private_and_separate() {
+        let a = body_file(b"{\"a\":1}").unwrap();
+        let b = body_file(b"{\"b\":2}").unwrap();
+        assert_ne!(a, b);
+        assert_eq!(fs::read(&a).unwrap(), b"{\"a\":1}");
+        assert_eq!(fs::read(&b).unwrap(), b"{\"b\":2}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&a).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        fs::remove_file(a).unwrap();
+        fs::remove_file(b).unwrap();
     }
 
     #[test]
