@@ -1161,8 +1161,16 @@ impl Ui {
         if item.action.keeps_open() {
             return;
         }
+        let query = self.entry.text();
         self.hide();
-        self.state.borrow_mut().engine.history.bump(&item.id);
+        {
+            let mut st = self.state.borrow_mut();
+            st.engine.history.bump(&item.id);
+            // clipboard entries can hold anything: their queries are not worth keeping
+            if !item.id.starts_with("clip") {
+                st.engine.picks.record(&query, &item.id);
+            }
+        }
         store::log_launch(&item);
         // run after the surface is gone so focus lands where the action puts it
         glib::idle_add_local_once(move || item.action.execute());
