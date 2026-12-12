@@ -1,7 +1,7 @@
 //! Files in your home folder, via `fd`. A few show up in every search from 3 letters on;
 //! `f <name>` or `file <name>` searches only files and shows more.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::engine::{Ctx, Job, Provider, Sink};
@@ -19,6 +19,11 @@ const SKIP: &[&str] = &[
     "vendor", "dist", "build", ".git", "Steam", "snap",
 ];
 
+/// Most entries a folder listing shows, and most it looks at: `/usr/lib` or a mail spool must not
+/// stall the list.
+const BROWSE_SHOWN: usize = 100;
+const BROWSE_SCANNED: usize = 20_000;
+
 fn prefixed(query: &str) -> Option<&str> {
     PREFIXES.iter().find_map(|p| query.strip_prefix(p)).map(str::trim)
 }
@@ -29,10 +34,13 @@ impl Provider for Files {
     }
 
     fn exclusive(&self, query: &str) -> bool {
-        prefixed(query).is_some()
+        prefixed(query).is_some() || split_path(query).is_some()
     }
 
     fn search(&self, cx: &Ctx) -> Vec<Item> {
+        if let Some(path) = split_path(cx.query) {
+            return browse(&path, |pattern, text| cx.matcher_score(pattern, text));
+        }
         match prefixed(cx.query) {
             Some("") => vec![Item {
                 title: "type a file or folder name".into(),
@@ -55,6 +63,111 @@ impl Provider for Files {
             None => return None,
         };
         Some(("Files".into(), Box::new(move |_: &Sink| find(&term, limit))))
+    }
+}
+
+/// A typed path split at its last `/`.
+#[derive(Debug, PartialEq)]
+struct TypedPath {
+    /// The text up to and including the last `/`, as typed (`~/Do`: `~/`). Tab keeps it.
+    typed: String,
+    /// The folder it names, `~` expanded.
+    dir: PathBuf,
+    /// What follows the last `/`: the fuzzy filter, hidden entries show when it starts with `.`.
+    filter: String,
+}
+
+/// `~/…`, `/…` and `./…` (also `../…`) are paths. Anything else, `2/3` or `a/b`, is not.
+fn split_path(query: &str) -> Option<TypedPath> {
+    split_path_in(query, &dirs::home_dir().unwrap_or_default())
+}
+
+fn split_path_in(query: &str, home: &Path) -> Option<TypedPath> {
+    let query = query.trim_start();
+    let is_path = query.starts_with("~/") || query.starts_with('/') || query.starts_with("./") || query.starts_with("../");
+    if !is_path || query.contains('\n') {
+        return None;
+    }
+    let cut = query.rfind('/')? + 1;
+    let (typed, filter) = query.split_at(cut);
+    let dir = match typed.strip_prefix("~/") {
+        Some(rest) => home.join(rest),
+        None => PathBuf::from(typed),
+    };
+    Some(TypedPath { typed: typed.to_owned(), dir, filter: filter.to_owned() })
+}
+
+/// The entries of `path.dir` that match its filter: folders first, then by match quality, then
+/// by name. `scorer(pattern, text)` is the fuzzy matcher. One `read_dir`, nothing recursive; a
+/// folder that is missing or not readable gives a single note instead of an error.
+fn browse(path: &TypedPath, scorer: impl Fn(&str, &str) -> Option<i64>) -> Vec<Item> {
+    let Ok(read) = std::fs::read_dir(&path.dir) else {
+        let what = if path.dir.exists() { "can't read this folder" } else { "no such folder" };
+        return vec![Item { title: what.into(), subtitle: path.typed.clone(), glyph: "\u{f071}".into(), ..Default::default() }];
+    };
+    let show_hidden = path.filter.starts_with('.');
+    let mut entries: Vec<(bool, i64, String)> = Vec::new();
+    for entry in read.flatten().take(BROWSE_SCANNED) {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') && !show_hidden {
+            continue;
+        }
+        let score = if path.filter.is_empty() { 0 } else { match scorer(&path.filter, &name) { Some(s) => s, None => continue } };
+        // file_type() doesn't hit the disk on Linux; a symlink to a folder counts as a folder
+        let is_dir = entry.file_type().map(|t| t.is_dir() || (t.is_symlink() && entry.path().is_dir())).unwrap_or(false);
+        entries.push((is_dir, score, name));
+    }
+    entries.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then_with(|| a.2.to_lowercase().cmp(&b.2.to_lowercase())));
+    let total = entries.len();
+    entries.truncate(BROWSE_SHOWN);
+    let shown = entries.len();
+    let mut items: Vec<Item> = entries
+        .into_iter()
+        .enumerate()
+        .map(|(i, (is_dir, _, name))| {
+            let full = path.dir.join(&name);
+            let full_str = full.to_string_lossy().into_owned();
+            let content_type = if is_dir { String::new() } else { gtk4::gio::content_type_guess(Some(&full_str), None).0.to_string() };
+            Item {
+                id: format!("file:{full_str}"),
+                title: if is_dir { format!("{name}/") } else { name.clone() },
+                subtitle: if is_dir { String::new() } else { size_text(&full) },
+                hint: if is_dir { "folder".into() } else { "file".into() },
+                glyph: if is_dir { "\u{f07b}".into() } else { "\u{f15b}".into() },
+                icon: icon_name(&content_type, is_dir),
+                image: content_type.starts_with("image/").then(|| full_str.clone()),
+                action: Action::Open(full_str),
+                complete: Some(format!("{}{}{}", path.typed, name, if is_dir { "/" } else { "" })),
+                // the engine sorts by score and keeps the order of ties: ours
+                score: (shown - i) as i64,
+                ..Default::default()
+            }
+        })
+        .collect();
+    if items.is_empty() {
+        items.push(Item {
+            title: if path.filter.is_empty() { "empty folder".into() } else { format!("nothing called “{}”", path.filter) },
+            subtitle: path.typed.clone(),
+            glyph: "\u{f07b}".into(),
+            ..Default::default()
+        });
+    } else if total > shown {
+        // the cap is not silent: say how to narrow it down
+        if let Some(last) = items.last_mut() {
+            last.subtitle = format!("{shown} of {total}, type more to narrow down");
+        }
+    }
+    items
+}
+
+fn size_text(path: &Path) -> String {
+    let Ok(meta) = std::fs::metadata(path) else { return String::new() };
+    let b = meta.len() as f64;
+    match b {
+        b if b < 1024.0 => format!("{b} B"),
+        b if b < 1024.0 * 1024.0 => format!("{:.0} KB", b / 1024.0),
+        b if b < 1024.0 * 1024.0 * 1024.0 => format!("{:.1} MB", b / 1048576.0),
+        b => format!("{:.1} GB", b / 1073741824.0),
     }
 }
 
@@ -135,4 +248,98 @@ fn icon_name(content_type: &str, is_dir: bool) -> String {
         return "folder".into();
     }
     gtk4::gio::content_type_get_generic_icon_name(content_type).map(|s| s.to_string()).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn sp(q: &str) -> Option<TypedPath> {
+        split_path_in(q, Path::new("/home/me"))
+    }
+
+    fn contains(pattern: &str, text: &str) -> Option<i64> {
+        text.to_lowercase().contains(&pattern.to_lowercase()).then_some(1)
+    }
+
+    /// A scratch folder with `Docs/`, `bin/`, `a.txt`, `B.md`, `.hidden`, `.config/`.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("zunder-files-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for d in ["Docs", "bin", ".config"] {
+            fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        for f in ["a.txt", "B.md", ".hidden"] {
+            fs::write(dir.join(f), "x").unwrap();
+        }
+        dir
+    }
+
+    fn titles(items: &[Item]) -> Vec<&str> {
+        items.iter().map(|i| i.title.as_str()).collect()
+    }
+
+    #[test]
+    fn parses_paths() {
+        let p = sp("~/Do").unwrap();
+        assert_eq!((p.typed.as_str(), p.dir.as_path(), p.filter.as_str()), ("~/", Path::new("/home/me/"), "Do"));
+        let p = sp("~/src/zun").unwrap();
+        assert_eq!((p.typed.as_str(), p.dir.as_path(), p.filter.as_str()), ("~/src/", Path::new("/home/me/src/"), "zun"));
+        let p = sp("/etc/").unwrap();
+        assert_eq!((p.dir.as_path(), p.filter.as_str()), (Path::new("/etc/"), ""));
+        assert_eq!(sp("/").unwrap().dir, Path::new("/"));
+        assert_eq!(sp("./x").unwrap().dir, Path::new("./"));
+        assert_eq!(sp("../").unwrap().dir, Path::new("../"));
+    }
+
+    #[test]
+    fn leaves_other_queries_alone() {
+        for q in ["", "~", "firefox", "2/3", "a/b", "30c to f", "f /etc", ".hidden", "~foo/bar", "1/2/3"] {
+            assert!(sp(q).is_none(), "{q:?}");
+        }
+    }
+
+    #[test]
+    fn dirs_first_hidden_off() {
+        let dir = scratch("list");
+        let typed = format!("{}/", dir.display());
+        let items = browse(&sp(&typed).unwrap(), contains);
+        assert_eq!(titles(&items), ["bin/", "Docs/", "a.txt", "B.md"]);
+        assert_eq!(items[0].complete.as_deref(), Some(format!("{typed}bin/").as_str()));
+        assert_eq!(items[2].complete.as_deref(), Some(format!("{typed}a.txt").as_str()));
+        assert_eq!(items[0].action, Action::Open(format!("{typed}bin")));
+        // the engine keeps this order: scores strictly fall
+        assert!(items.windows(2).all(|w| w[0].score > w[1].score));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn filter_and_dot() {
+        let dir = scratch("filter");
+        let typed = format!("{}/", dir.display());
+        assert_eq!(titles(&browse(&sp(&format!("{typed}do")).unwrap(), contains)), ["Docs/"]);
+        assert_eq!(titles(&browse(&sp(&format!("{typed}.c")).unwrap(), contains)), [".config/"]);
+        assert_eq!(titles(&browse(&sp(&format!("{typed}zzz")).unwrap(), contains)), ["nothing called “zzz”"]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn missing_folder_is_a_note() {
+        let items = browse(&sp("/definitely/not/here/x").unwrap(), contains);
+        assert_eq!(titles(&items), ["no such folder"]);
+        assert_eq!(items[0].action, Action::None);
+    }
+
+    #[test]
+    fn caps_the_list() {
+        let dir = scratch("cap");
+        for i in 0..BROWSE_SHOWN + 20 {
+            fs::write(dir.join(format!("f{i:03}")), "").unwrap();
+        }
+        let items = browse(&sp(&format!("{}/f", dir.display())).unwrap(), contains);
+        assert_eq!(items.len(), BROWSE_SHOWN);
+        assert!(items.last().unwrap().subtitle.contains("of 120"));
+        fs::remove_dir_all(dir).unwrap();
+    }
 }

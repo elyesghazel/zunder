@@ -510,6 +510,7 @@ impl Ui {
                 gdk::Key::f if ctrl => ui.toggle_favorite(),
                 gdk::Key::b if ctrl => ui.start_recording(),
                 gdk::Key::comma | gdk::Key::period if ctrl => ui.open_settings(None),
+                gdk::Key::Tab if ui.complete_selected() => {}
                 gdk::Key::Down | gdk::Key::Tab => ui.step(1),
                 gdk::Key::Up | gdk::Key::ISO_Left_Tab => ui.step(-1),
                 gdk::Key::j | gdk::Key::n if ctrl => ui.step(1),
@@ -1451,6 +1452,18 @@ impl Ui {
         let ui = self.clone();
         self.hide();
         crate::changelog_window::open(&app, Rc::new(move |query: &str| ui.command(&format!("show {query}"))));
+    }
+
+    /// Tab on a folder entry or file path: type it into the query. False when the row has nothing
+    /// to complete (or the Ctrl+K menu is open), so Tab moves down as usual.
+    fn complete_selected(&self) -> bool {
+        if self.state.borrow().menu.is_some() {
+            return false;
+        }
+        let Some(text) = self.selected_item().and_then(|i| i.complete) else { return false };
+        self.entry.set_text(&text);
+        self.entry.set_position(-1);
+        true
     }
 
     fn selected_item(&self) -> Option<Item> {
