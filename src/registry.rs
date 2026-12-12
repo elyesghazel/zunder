@@ -576,7 +576,8 @@ impl Registry {
 }
 
 fn short(commit: &str) -> &str {
-    &commit[..commit.len().min(7)]
+    // the index is data from the network: cut on a char boundary
+    commit.char_indices().nth(7).map_or(commit, |(i, _)| &commit[..i])
 }
 
 /// An http(s) URL with curl, anything else as a local file.
@@ -671,6 +672,15 @@ mod tests {
         );
         fs::write(root.join("repo/index.json"), index).unwrap();
         Registry { index: root.join("repo/index.json").to_string_lossy().into_owned(), cache: None, dir: root.join("plugins"), os: "linux" }
+    }
+
+    /// A commit with a multi-byte char around the 7th byte panicked in `install`/`update`/`list`.
+    #[test]
+    fn short_commits_cut_on_char_boundaries() {
+        assert_eq!(short("3e4a2ab9f0"), "3e4a2ab");
+        assert_eq!(short("abc"), "abc");
+        assert_eq!(short("abcdeéé"), "abcdeéé");
+        assert_eq!(short("ééééééééé"), "ééééééé");
     }
 
     #[test]
