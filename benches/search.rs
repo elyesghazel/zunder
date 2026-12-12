@@ -100,6 +100,9 @@ fn seed_state(e: &mut Engine) {
             e.history.bump_in_memory(id);
         }
     }
+    for (q, id) in [("f", "app:firefox.desktop"), ("fir", "app:firefox.desktop"), ("gc", "app:google-chrome.desktop"), ("set", "app:settings.desktop")] {
+        e.picks.record_at(q, id, zunder::history::now());
+    }
     e.favorites.items = ["Firefox", "Terminal", "Files"]
         .into_iter()
         .map(|t| Item { id: format!("app:{}.desktop", t.to_lowercase()), title: t.into(), ..Default::default() })
