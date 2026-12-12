@@ -20,6 +20,10 @@ lto = true
 codegen-units = 1
 strip = true
 
+# the doc comments quote plugin headers; they are not Rust
+[lib]
+doctest = false
+
 [features]
 # Windows: keep the console window, to see errors (zunder-debug.cmd in the release zip)
 console = []

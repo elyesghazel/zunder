@@ -110,6 +110,12 @@ const PER_SECTION: usize = 12;
 /// well-used non-favorite (150), so favorites lead the equal matches.
 const FAVORITE_BOOST: i64 = 200;
 
+impl Default for Engine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Engine {
     pub fn new() -> Self {
         let mut providers = providers::all();
