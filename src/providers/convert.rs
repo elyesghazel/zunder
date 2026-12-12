@@ -282,6 +282,21 @@ fn parse(query: &str, rates: Option<&Rates>) -> Option<Ask> {
     Some(Ask { value, from, to: to.filter(|t| !t.is_empty()), shown: left.trim().to_owned() })
 }
 
+/// Says which system a data size uses: KB/MB/GB are 1000-based (SI), KiB/MiB/GiB 1024-based (IEC).
+fn data_note(from: &Unit, to: &Unit) -> Option<&'static str> {
+    if from.dim != Data || to.dim != Data {
+        return None;
+    }
+    let iec = |u: &Unit| u.names[0].ends_with("iB");
+    let si = |u: &Unit| matches!(u.names[0], "KB" | "MB" | "GB" | "TB");
+    match (iec(from), iec(to), si(from), si(to)) {
+        (false, false, true, true) => Some("SI, 1 KB = 1000 B"),
+        (true, true, _, _) => Some("IEC, 1 KiB = 1024 B"),
+        (a, b, c, d) if (a || b) && (c || d) => Some("SI (KB = 1000 B) to IEC (KiB = 1024 B)"),
+        _ => None,
+    }
+}
+
 fn number(v: f64, decimals: usize) -> String {
     let s = format!("{v:.decimals$}");
     let s = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_owned() } else { s };
@@ -345,7 +360,11 @@ impl Provider for Convert {
                 let Some(to) = unit(to_name) else { return Vec::new() };
                 let Some(v) = convert_units(ask.value, from, to) else { return Vec::new() };
                 let shown = pretty(v);
-                vec![item(format!("= {shown} {}", to.names[0]), ask.shown, shown)]
+                let subtitle = match data_note(from, to) {
+                    Some(note) => format!("{} · {note}", ask.shown),
+                    None => ask.shown,
+                };
+                vec![item(format!("= {shown} {}", to.names[0]), subtitle, shown)]
             }
             From::Money(code) => {
                 let Some((rates, fresh)) = cached else { return Vec::new() }; // first time: `deferred`
@@ -397,6 +416,9 @@ mod tests {
         assert_eq!(conv("30c").as_deref(), Some("86 °F"));
         assert_eq!(conv("100 f to c").as_deref(), Some("37.7778 °C"));
         assert_eq!(conv("2 gb in mib").as_deref(), Some("1907.35 MiB"));
+        assert_eq!(conv("1.5 gb in mb").as_deref(), Some("1500 MB"));
+        assert_eq!(conv("4096 mib in gb").as_deref(), Some("4.29497 GB"));
+        assert_eq!(conv("1 gib in mib").as_deref(), Some("1024 MiB"));
         assert_eq!(conv("1,5 l to ml").as_deref(), Some("1500 ml"));
         assert_eq!(conv("5 in in cm").as_deref(), Some("12.7 cm"));
         assert_eq!(conv("90 min in h").as_deref(), Some("1.5 h"));
@@ -412,5 +434,15 @@ mod tests {
         let Some(Ask { from: From::Money(c), .. }) = parse("€20", None) else { panic!() };
         assert_eq!(c, "EUR");
         assert!(matches!(parse("5 pounds", None).map(|a| a.from), Some(From::Unit(_))));
+    }
+
+    #[test]
+    fn says_si_or_iec() {
+        let n = |a: &str, b: &str| data_note(unit(a).unwrap(), unit(b).unwrap());
+        assert_eq!(n("gb", "mb"), Some("SI, 1 KB = 1000 B"));
+        assert_eq!(n("gib", "mib"), Some("IEC, 1 KiB = 1024 B"));
+        assert_eq!(n("mib", "gb"), Some("SI (KB = 1000 B) to IEC (KiB = 1024 B)"));
+        assert_eq!(n("gb", "bit"), None);
+        assert_eq!(n("km", "mi"), None);
     }
 }

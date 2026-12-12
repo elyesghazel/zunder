@@ -42,6 +42,7 @@ previews = true
 alt_release = true
 start_windows = true
 start_apps = 24
+clip_paste = "shift-enter"                   # "enter", "shift-enter" or "off" (Linux)
 disabled = []                                # e.g. ["Other", "System"]
 hide_windows = []                            # window classes to leave out, e.g. ["teams-for-linux"]
 ```
@@ -62,10 +63,14 @@ hide_windows = []                            # window classes to leave out, e.g.
 | `previews` | on/off | window screenshots in ALT+TAB |
 | `alt_release` | on/off | releasing Alt switches windows |
 | `tray` | on/off | tray icon while the server runs (menu bar on macOS), menu with open, settings, reload, quit |
+| `clip_paste` | text | Linux: how `clip` pastes into the previous window: `shift-enter` (default), `enter` or `off` (copy only) |
 | `start_windows` | on/off | windows on the start screen |
 | `start_apps` | number | apps on the start screen |
 | `hide_windows` | list | window classes the switcher and search never show (`hyprctl clients` shows the class) |
-| `disabled` | list | section titles to hide: `Calculator`, `Time`, `Convert`, `Windows`, `Apps`, `System`, `Shell`, `Clipboard`, `History`, `Themes`, `Emoji`, `Files`, `Other`, `Plugins` |
+| `disabled` | list | section titles to hide: `Calculator`, `Time`, `Convert`, `Windows`, `Apps`, `System`, `Shell`, `Clipboard`, `History`, `Themes`, `Emoji`, `Files`, `Search`, `Other`, `Plugins` |
+
+Search keywords (`yt lofi`, `gh zunder`) are a table: `[search_keywords]` with `key = "url with {q}"`,
+see [usage.md](usage.md#search-keywords). It has no entry on the settings page, edit config.toml.
 
 Search engines for `search_url`:
 

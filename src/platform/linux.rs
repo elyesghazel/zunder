@@ -38,6 +38,9 @@ pub fn update_hint() -> &'static str {
 }
 
 /// Called once at startup, before GTK.
+/// Whether `paste` exists on this system.
+pub const CAN_PASTE: bool = true;
+
 pub fn init() {}
 
 /// Called once after the launcher window is built, before it is first shown.
@@ -152,6 +155,41 @@ fn move_to(target: &str, ws: &str) -> Dispatch {
         format!("hl.dsp.window.move({{ workspace = {lua_ws}, window = \"{target}\", follow = false }})"),
         &["movetoworkspacesilent", &format!("{ws},{target}")],
     )
+}
+
+/// Terminals paste with Ctrl+Shift+V; everything else with Ctrl+V.
+fn is_terminal(class: &str) -> bool {
+    const TERMINALS: &[&str] = &["kitty", "foot", "alacritty", "wezterm", "ghostty", "konsole", "gnome-terminal"];
+    let class = class.to_lowercase();
+    TERMINALS.iter().any(|t| class.contains(t))
+}
+
+/// Paste into the window that was active before zunder opened (`address`, `class` from its
+/// `hyprctl clients` entry): focus it, then send Ctrl+V (Ctrl+Shift+V in terminals). The caller has
+/// started the copy already; the short wait lets `wl-copy` take the clipboard and the focus land.
+pub fn paste(address: &str, class: &str) {
+    let (address, class) = (address.to_owned(), class.to_owned());
+    std::thread::spawn(move || {
+        let target = format!("address:{address}");
+        let _ = Command::new("hyprctl").args(focus(&target).argv()).stdout(std::process::Stdio::null()).status();
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        let (classic_mods, lua_mods, term) =
+            if is_terminal(&class) { ("CTRL SHIFT", "CTRL + SHIFT", true) } else { ("CTRL", "CTRL", false) };
+        let send = Dispatch::new(
+            format!("hl.dsp.send_shortcut({{ mods = \"{lua_mods}\", key = \"V\", window = \"{target}\" }})"),
+            &["sendshortcut", &format!("{classic_mods},V,{target}")],
+        );
+        let sent = Command::new("hyprctl").args(send.argv()).output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "ok");
+        if !sent {
+            // an older or odd Hyprland: type it into the focused window instead
+            let mut args = vec!["-M", "ctrl"];
+            if term {
+                args.extend(["-M", "shift"]);
+            }
+            args.extend(["-k", "v"]);
+            let _ = Command::new("wtype").args(args).status();
+        }
+    });
 }
 
 pub fn focus_window(address: &str) {
@@ -371,7 +409,15 @@ fn clean_exec(exec: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::clean_exec;
+    use super::{clean_exec, is_terminal};
+
+    #[test]
+    fn knows_terminals() {
+        for class in ["kitty", "foot", "Alacritty", "org.wezfurlong.wezterm", "com.mitchellh.ghostty", "org.kde.konsole", "gnome-terminal-server"] {
+            assert!(is_terminal(class), "{class}");
+        }
+        assert!(!is_terminal("firefox") && !is_terminal("code") && !is_terminal(""));
+    }
 
     #[test]
     fn strips_field_codes() {
