@@ -17,7 +17,7 @@
 | **Conversion** | `5 km in mi`, `30c`, `2 gb in mib`, `100 usd in chf`: units and 160 currencies |
 | **Files** | files from your home folder show up as you type; `f name` for only files, images get a preview |
 | **Browse folders** | `~/Do`, `/etc/`, `./src/` list that folder; `Tab` completes, `Enter` opens |
-| **Search keywords** | `yt lofi`, `gh zunder`, `g rust lifetimes` open that site's search; add your own in config.toml |
+| **Search keywords** | `yt lofi`, `ghs zunder`, `g rust lifetimes` open that site's search; add your own in config.toml |
 | **Emoji** | `fire` already shows 🔥; `:heart` for the whole picker |
 | **Clipboard** | `clip`: clipboard history with fuzzy search; full text or image on the right; `Ctrl+F` pins a clip |
 | **Shell** | `> cmd` runs in your terminal or in the background |
@@ -78,7 +78,7 @@ zunder --version
 | `5 km in mi`, `30c`, `100 usd in chf` | unit and currency conversion |
 | `readme`, `f readme` | files |
 | `~/Do`, `/etc/`, `./src/` | the entries of that folder, `Tab` completes the selected one |
-| `yt lofi`, `gh zunder`, `w zurich` | a web search on that site |
+| `yt lofi`, `ghs zunder`, `w zurich` | a web search on that site |
 | `fire`, `:heart` | emoji |
 | `time in ny`, `tokyo time` | world clock |
 | `time in 2h in london`, `in 90 min in la` | the time there, later |
@@ -278,7 +278,7 @@ A short word, a space, then what to look for: the first row opens that search in
 | `g rust lifetimes` | Google |
 | `ddg privacy` | DuckDuckGo |
 | `yt lofi` | YouTube |
-| `gh zunder` | GitHub |
+| `ghs zunder` | GitHub |
 | `w zurich` | Wikipedia |
 | `maps bahnhof st gallen` | OpenStreetMap |
 
@@ -296,7 +296,7 @@ yt = "https://invidious.example/search?q={q}"   # replaces the built-in
 g = ""                                          # no `g` keyword
 ```
 
-A plugin with the same prefix (for example `gh` from the github plugin) wins over the keyword.
+A plugin with the same prefix wins over the keyword, which is why GitHub search is `ghs`: the github plugin owns `gh`.
 The `q` plugin (quicklinks) still works; keywords are the same idea without typing `q` first.
 
 ## Emoji

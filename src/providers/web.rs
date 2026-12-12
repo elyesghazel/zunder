@@ -10,7 +10,7 @@ const KEYWORDS: &[(&str, &str, &str)] = &[
     ("g", "Google", "https://www.google.com/search?q={q}"),
     ("ddg", "DuckDuckGo", "https://duckduckgo.com/?q={q}"),
     ("yt", "YouTube", "https://www.youtube.com/results?search_query={q}"),
-    ("gh", "GitHub", "https://github.com/search?q={q}"),
+    ("ghs", "GitHub", "https://github.com/search?q={q}"),
     ("w", "Wikipedia", "https://en.wikipedia.org/wiki/Special:Search?search={q}"),
     ("maps", "OpenStreetMap", "https://www.openstreetmap.org/search?query={q}"),
 ];
@@ -49,7 +49,7 @@ fn site_name(url: &str) -> String {
     host.strip_prefix("www.").unwrap_or(host).to_owned()
 }
 
-/// `yt lofi`, `gh zunder`: opens that site's search. Leads the results, the normal search stays below.
+/// `yt lofi`, `ghs zunder`: opens that site's search. Leads the results, the normal search stays below.
 pub struct Keywords;
 
 impl Provider for Keywords {
@@ -139,7 +139,7 @@ mod tests {
     fn keyword_with_text() {
         let k = resolve("yt lofi beats", &none()).unwrap();
         assert_eq!((k.key.as_str(), k.name.as_str(), k.text.as_str()), ("yt", "YouTube", "lofi beats"));
-        assert_eq!(resolve("GH  zunder ", &none()).unwrap().text, "zunder");
+        assert_eq!(resolve("GHS  zunder ", &none()).unwrap().text, "zunder");
         assert_eq!(resolve("maps bahnhof st gallen", &none()).unwrap().text, "bahnhof st gallen");
     }
 
@@ -170,7 +170,7 @@ mod tests {
         // empty URL turns a built-in off
         assert!(resolve("g rust", &user).is_none());
         // the others stay
-        assert!(resolve("gh rust", &user).is_some());
+        assert!(resolve("ghs rust", &user).is_some());
     }
 
     #[test]
