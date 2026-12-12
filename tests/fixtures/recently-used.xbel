@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xbel version="1.0"
+      xmlns:bookmark="http://www.freedesktop.org/standards/desktop-bookmarks"
+      xmlns:mime="http://www.freedesktop.org/standards/shared-mime-info"
+>
+  <bookmark href="file:///home/test/old.txt" added="2024-01-01T10:00:00Z" modified="2024-01-01T10:00:00Z" visited="2024-01-01T10:00:00Z">
+    <info><metadata owner="http://freedesktop.org"><mime:mime-type type="text/plain"/></metadata></info>
+  </bookmark>
+  <bookmark href="file:///home/test/My%20Report%20%26%20Notes.pdf" added="2024-03-01T09:00:00Z" modified="2024-03-05T12:30:00Z" visited="2024-03-05T12:30:00Z">
+    <info/>
+  </bookmark>
+  <bookmark href="file:///home/test/new.rs" added="2024-02-01T09:00:00Z" modified="2024-06-01T08:00:00Z" visited="2024-06-01T08:00:00Z"/>
+  <bookmark href="https://example.com/page" added="2024-07-01T09:00:00Z" modified="2024-07-01T09:00:00Z" visited="2024-07-01T09:00:00Z"/>
+  <bookmark href="file:///home/test/caf%C3%A9.md" added="2024-04-01T09:00:00Z" modified="2024-04-02T09:00:00Z" visited="2024-04-02T09:00:00Z"/>
+</xbel>

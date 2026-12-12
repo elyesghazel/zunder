@@ -6,6 +6,7 @@ pub mod clipboard;
 pub mod convert;
 pub mod launches;
 pub mod plugins;
+pub mod recent;
 pub mod settings;
 pub mod setup;
 pub mod shell;

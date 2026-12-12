@@ -15,7 +15,7 @@
 | **World clock** | `time in ny`, `time in 2h in tokyo`, `3pm ny in zurich` |
 | **Calculator** | `2^10/3`, `sqrt(2)*pi`, Enter copies |
 | **Conversion** | `5 km in mi`, `30c`, `2 gb in mib`, `100 usd in chf`: units and 160 currencies |
-| **Files** | files from your home folder show up as you type; `f name` for only files, images get a preview |
+| **Files** | files from your home folder show up as you type; `f name` for only files, `recent` for the files you opened last, images get a preview |
 | **Emoji** | `fire` already shows 🔥; `:heart` for the whole picker |
 | **Clipboard** | `clip`: clipboard history with fuzzy search; full text or image on the right; `Ctrl+F` pins a clip |
 | **Shell** | `> cmd` runs in your terminal or in the background |
@@ -79,6 +79,7 @@ zunder --version
 | `time in ny`, `tokyo time` | world clock |
 | `time in 2h in london`, `in 90 min in la` | the time there, later |
 | `3pm in ny`, `9am tokyo`, `3pm ny in zurich` | time conversion |
+| `recent` | your 5 most recently opened files |
 | `clip`, `clip ssh` | clipboard history, by day (today, yesterday, last week…) |
 | `history`, `history firefox` | everything you ran from zunder |
 | `> htop` | run a command |
@@ -242,6 +243,14 @@ rank first. Enter opens the file with its default app. Files can be favorites an
 
 Image results (`f png`, `f wallpaper`, or images among the inline results) open a preview pane
 with the picture, its size and format.
+
+### Recent files
+
+`recent`, or `f ` with nothing after it, lists the 5 newest files from your desktop's recent-files
+list (`~/.local/share/recently-used.xbel`, the one GTK apps like Files, Evince or gedit fill),
+skipping files that are gone. Enter opens one. The same files also rank higher when you search for
+files by name, the newest most. zunder reads the list again only when it changes. This is Linux
+only; on Windows and macOS there is no such list, so `recent` stays empty.
 
 When `fd` isn't installed, `f <name>` shows an **Install fd** result instead: Enter opens a
 terminal with the right command for your system (`pacman`, `apt`, `dnf`, `zypper`, `winget` or
