@@ -264,7 +264,7 @@ fn parse_poll(body: &[u8], interval: u64) -> Poll {
     }
     match a.error.as_deref() {
         Some("authorization_pending") => Poll::Pending,
-        Some("slow_down") => Poll::SlowDown(a.interval.unwrap_or(interval + 5)),
+        Some("slow_down") => Poll::SlowDown(a.interval.unwrap_or(interval.saturating_add(5))),
         Some(error) => Poll::Failed(describe(&OauthError { error: error.to_owned(), error_description: a.error_description })),
         None => Poll::Failed("GitHub sent neither a token nor an error".into()),
     }
@@ -292,9 +292,13 @@ fn request_device_code(client_id: &str) -> Result<DeviceCode, String> {
 /// The message `finish_login` fails with when it was cancelled.
 pub const CANCELLED: &str = "login cancelled";
 
+/// Longest wait GitHub's numbers are taken at: an `Instant` plus a huge `expires_in` or
+/// `interval` from the answer would overflow and panic.
+const MAX_WAIT: u64 = 3600;
+
 fn poll_token(client_id: &str, code: &DeviceCode, cancel: &AtomicBool) -> Result<String, String> {
-    let deadline = Instant::now() + Duration::from_secs(code.expires_in);
-    let mut interval = code.interval.max(1);
+    let deadline = Instant::now() + Duration::from_secs(code.expires_in.min(MAX_WAIT));
+    let mut interval = code.interval.clamp(1, MAX_WAIT);
     loop {
         // in small steps, so a cancel doesn't wait out the interval
         let wake = Instant::now() + Duration::from_secs(interval);
@@ -321,7 +325,7 @@ fn poll_token(client_id: &str, code: &DeviceCode, cancel: &AtomicBool) -> Result
         match parse_poll(&body, interval) {
             Poll::Token(t) => return Ok(t),
             Poll::Pending => {}
-            Poll::SlowDown(secs) => interval = secs,
+            Poll::SlowDown(secs) => interval = secs.clamp(1, MAX_WAIT),
             Poll::Failed(e) => return Err(e),
         }
     }
@@ -511,6 +515,14 @@ mod tests {
         let started = Instant::now();
         assert_eq!(poll_token("client", &code, &AtomicBool::new(true)), Err(CANCELLED.into()));
         assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    /// `expires_in`/`interval` come from the network; huge ones overflowed `Instant + Duration`.
+    #[test]
+    fn huge_wait_times_do_not_panic() {
+        let code = DeviceCode { device_code: "d".into(), user_code: "u".into(), verification_uri: "v".into(), expires_in: u64::MAX, interval: u64::MAX };
+        assert_eq!(poll_token("client", &code, &AtomicBool::new(true)), Err(CANCELLED.into()));
+        assert_eq!(parse_poll(br#"{"error":"slow_down"}"#, u64::MAX), Poll::SlowDown(u64::MAX));
     }
 
     #[test]

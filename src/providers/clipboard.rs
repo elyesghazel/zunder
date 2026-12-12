@@ -226,7 +226,7 @@ mod cliphist {
             seen.entry(id).or_insert(at);
         }
         if *seen != before {
-            crate::store::write_json(&seen_path(), &*seen);
+            let _ = crate::store::write_json(&seen_path(), &*seen);
         }
     }
 
