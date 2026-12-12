@@ -14,6 +14,7 @@
 | **Launch history** | `history`: everything you ever ran, searchable, never cleared |
 | **World clock** | `time in ny`, `time in 2h in tokyo`, `3pm ny in zurich` |
 | **Calculator** | `2^10/3`, `sqrt(2)*pi`, Enter copies |
+| **Quick answers** | `15% of 80`, `255 in hex`, `days until dec 24`, `today + 3 weeks`; Enter copies |
 | **Conversion** | `5 km in mi`, `30c`, `2 gb in mib`, `100 usd in chf`: units and 160 currencies |
 | **Files** | files from your home folder show up as you type; `f name` for only files, images get a preview |
 | **Emoji** | `fire` already shows 🔥; `:heart` for the whole picker |
@@ -74,6 +75,9 @@ zunder --version
 | `firefox` | fuzzy search over windows, apps, commands and plugins |
 | `2^10/3`, `sqrt(2)*pi` | calculator |
 | `5 km in mi`, `30c`, `100 usd in chf` | unit and currency conversion |
+| `15% of 80`, `80 + 15%`, `20 is what % of 80` | percentages |
+| `0xff`, `0b1010`, `255 in hex`, `0xff in dec` | number bases |
+| `days until dec 24`, `today + 3 weeks`, `2027-01-15 - today` | date math |
 | `readme`, `f readme` | files |
 | `fire`, `:heart` | emoji |
 | `time in ny`, `tokyo time` | world clock |
@@ -89,6 +93,30 @@ zunder --version
 | `changelog` | the changelog window: every release, what changed, Update when one is out (`zunder changelog` too; the start screen points to it for a day after an update) |
 | `<plugin prefix> query` | a plugin, e.g. `kill zen` |
 | anything | web search as the last result |
+
+## Quick answers
+
+These sit next to the calculator and show up as the first result. `Enter` copies the answer.
+
+| Type | You get |
+|------|---------|
+| `15% of 80` | `12` |
+| `80 + 15%`, `80 - 15%` | `92`, `68` |
+| `20 is what % of 80` | `25%` |
+| `0xff`, `0b1010`, `0o17` | the decimal value: `255`, `10`, `15` |
+| `255 in hex`, `255 in bin`, `255 in oct` | `0xff`, `0b11111111`, `0o377` |
+| `0xff in dec` | `255` |
+| `days until dec 24`, `days since 2026-01-01` | a number of days |
+| `today + 3 weeks`, `dec 24 - 10 days`, `2027-01-31 + 1 month` | a date, like `Sat 2 Jan 2027` (the subtitle has it as `2027-01-02`) |
+| `2027-01-15 - today`, `today - dec 1` | the days between two dates |
+
+Dates use your local day. A date without a year (`dec 24`, `24 dec`) means the next one, counting
+today. You can also write `tomorrow`, `yesterday`, `2027-01-15` or `december 24 2027`. Units for
+adding and subtracting are `d`, `w`, `m`, `y` or the full words.
+
+Data sizes are in the conversion units and say which system they use. `KB`, `MB`, `GB`, `TB` are
+SI (1000 bytes per KB), `KiB`, `MiB`, `GiB`, `TiB` are IEC (1024 bytes per KiB). So
+`1.5 gb in mb` gives `1500 MB`, and `4096 mib in gb` mixes the two and says so in the subtitle.
 
 ## Switcher
 
