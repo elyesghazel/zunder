@@ -17,8 +17,24 @@ pub fn data_dir() -> PathBuf {
     dirs::data_dir().unwrap_or_default().join("zunder")
 }
 
+/// The file's value, or the default when it's missing. One that doesn't parse (a bad hand edit,
+/// a newer format) is moved to `<file>.corrupt` first, so the next save can't overwrite it.
 pub(crate) fn read_json<T: for<'de> Deserialize<'de> + Default>(path: &PathBuf) -> T {
-    fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    let Ok(text) = fs::read_to_string(path) else { return T::default() };
+    match serde_json::from_str(&text) {
+        Ok(value) => value,
+        Err(_) if text.trim().is_empty() => T::default(),
+        Err(e) => {
+            let mut name = path.file_name().unwrap_or_default().to_os_string();
+            name.push(".corrupt");
+            let kept = path.with_file_name(name);
+            match fs::rename(path, &kept) {
+                Ok(()) => eprintln!("zunder: {} isn't valid ({e}), moved it to {}", path.display(), kept.display()),
+                Err(re) => eprintln!("zunder: {} isn't valid ({e}) and can't be moved aside: {re}", path.display()),
+            }
+            T::default()
+        }
+    }
 }
 
 /// Write `path` as a whole or not at all: the bytes go to a temp file next to it, which then
@@ -189,6 +205,25 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// A file that doesn't parse used to read as empty and be overwritten by the next save:
+    /// one typo in favorites.json and every favorite was gone with the next Ctrl+F.
+    #[test]
+    fn unreadable_json_is_kept_aside() {
+        let dir = tmp("corrupt");
+        let path = dir.join("favorites.json");
+        let bad = r#"[{"id":"cmd:theme"},]"#;
+        fs::write(&path, bad).unwrap();
+        assert!(read_json::<Vec<Item>>(&path).is_empty());
+        write_json(&path, &vec!["new"]).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("favorites.json.corrupt")).unwrap(), bad);
+        // a missing or empty file is just empty
+        fs::write(dir.join("empty.json"), "\n").unwrap();
+        assert!(read_json::<Vec<Item>>(&dir.join("empty.json")).is_empty());
+        assert!(read_json::<Vec<Item>>(&dir.join("missing.json")).is_empty());
+        assert!(!dir.join("empty.json.corrupt").exists());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     /// The new contents replace the file instead of being written into it: a second name for

@@ -372,7 +372,7 @@ impl Registry {
     }
 
     fn installed(&self) -> BTreeMap<String, Installed> {
-        fs::read(self.dir.join(INSTALLED)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        crate::store::read_json(&self.dir.join(INSTALLED))
     }
 
     fn save_installed(&self, map: &BTreeMap<String, Installed>) -> Result<(), String> {
