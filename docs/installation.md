@@ -135,6 +135,49 @@ Without the window switcher and previews: Windows has its own Alt+Tab. A portabl
 (`zunder-<version>-windows-x86_64.zip`) is on the release page too: unzip it anywhere and run
 `zunder.cmd`; `zunder-debug.cmd` shows errors in a console.
 
+## Package managers
+
+These are the maintainer steps to publish a release to each package manager. Nothing here runs
+by itself. After `release.yml` has published a release, pin all three to it:
+
+```sh
+packaging/update-packages.sh 0.6.0     # versions + sha256 in packaging/aur, winget, homebrew
+git add -u packaging && git commit -m "build(packaging): pin 0.6.0"
+```
+
+**AUR** (`zunder` builds from source, `zunder-bin` uses the release binary). Needs an AUR account
+and the SSH key in `~/.ssh/aur`. The first time, the AUR creates each package on the first push:
+
+```sh
+packaging/aur/update.sh 0.6.0          # pins, writes .SRCINFO, pushes both packages
+```
+
+**winget.** The three files in `packaging/winget` are the manifest. Either let wingetcreate
+open the pull request:
+
+```powershell
+wingetcreate submit packaging\winget     # asks for a GitHub token with public_repo
+```
+
+or fork [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs), copy the three files
+to `manifests/e/ElyesGhazel/zunder/<version>/` and open a pull request. Check them first with
+`winget validate packaging\winget`. After it is merged, `winget install ElyesGhazel.zunder` works.
+Later releases: `wingetcreate update ElyesGhazel.zunder -v <version> -u <installer-url> -s -t <token>`
+does the same in one step.
+
+**Homebrew.** A cask needs a tap, a GitHub repo named `homebrew-zunder` (create it empty once).
+Put the cask in its `Casks` folder:
+
+```sh
+git clone https://github.com/elyesghazel/homebrew-zunder && cd homebrew-zunder
+mkdir -p Casks && cp ../zunder/packaging/homebrew/zunder.rb Casks/
+git add Casks/zunder.rb && git commit -m "zunder 0.6.0" && git push
+```
+
+Users then run `brew install --cask elyesghazel/zunder/zunder`. The cask tells them that the app
+isn't notarized and how to open it anyway. Test it on a Mac first with
+`brew audit --cask --online ./zunder.rb` and `brew install --cask ./zunder.rb`.
+
 ## From source
 
 ```sh
