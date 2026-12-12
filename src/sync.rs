@@ -151,13 +151,13 @@ fn read_local(m: &Mapped) -> Option<String> {
         // favorites don't go through here: see `merge_favorites`
         Kind::Plain | Kind::Binds | Kind::Favorites => String::from_utf8(bytes).ok()?,
         Kind::Config => {
+            // one that doesn't parse can't be stripped of its plugin values: `plan` skips it
             let text = String::from_utf8(bytes).ok()?;
-            match text.parse::<toml::Table>() {
-                Ok(mut table) if table.contains_key("plugins") => {
-                    table.remove("plugins");
-                    toml::to_string_pretty(&table).ok()?
-                }
-                _ => text,
+            let mut table = text.parse::<toml::Table>().ok()?;
+            match table.remove("plugins") {
+                Some(_) => toml::to_string_pretty(&table).ok()?,
+                // as written, comments and all
+                None => text,
             }
         }
         Kind::Plugins => {
@@ -167,6 +167,17 @@ fn read_local(m: &Mapped) -> Option<String> {
         }
     };
     (!text.trim().is_empty()).then_some(text)
+}
+
+/// config.toml is there with something in it that isn't TOML.
+fn config_broken(path: &Path) -> bool {
+    match fs::read(path) {
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(text) => !text.trim().is_empty() && text.parse::<toml::Table>().is_err(),
+            Err(_) => true,
+        },
+        Err(_) => false,
+    }
 }
 
 fn mtime(path: &Path) -> Option<SystemTime> {
@@ -221,6 +232,8 @@ enum Step {
     Pull,
     /// The local version goes to the gist; `keep_remote` saves the gist's as .bak first.
     Push { keep_remote: bool },
+    /// Left alone on both sides, for the reason given.
+    Skip(&'static str),
 }
 
 /// One side of a file: the hash of its synced text and when it last changed.
@@ -435,6 +448,11 @@ fn plan(root: &Path, remote: &BTreeMap<String, String>, remote_at: SystemTime, b
         .into_iter()
         .filter(|m| m.kind != Kind::Favorites)
         .map(|m| {
+            // its plugin values (tokens) can't be told apart from the rest, and a pull would
+            // replace what's being edited
+            if m.kind == Kind::Config && config_broken(&m.path) {
+                return (m, None, Step::Skip("doesn't parse, fix it to sync it"));
+            }
             let mut text = read_local(&m);
             if m.kind == Kind::Plugins
                 && let Some(r) = remote.get(&m.name)
@@ -650,6 +668,10 @@ pub fn sync(mode: Mode) -> Result<Outcome, String> {
                 if let Some(t) = &text {
                     state.files.insert(m.name.clone(), sha256_hex(t.as_bytes()));
                 }
+            }
+            Step::Skip(why) => {
+                out.ok = false;
+                out.lines.push(format!("{} {why}", m.name));
             }
             Step::Pull => {
                 let Some(t) = remote.get(&m.name) else { continue };
@@ -956,6 +978,26 @@ mod tests {
         let now = fs::read_to_string(&m.path).unwrap();
         assert!(now.contains("width = 1000") && now.contains("secret"));
         assert!(fs::read_to_string(bak_path(&m.path)).unwrap().contains("width = 900"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A config.toml with a syntax error went up as it was, `[plugins.*]` tokens and all.
+    #[test]
+    fn broken_config_is_not_synced() {
+        let root = tmp("badconfig");
+        let m = local_for(&root, "config.toml").unwrap();
+        let broken = "width = 900\nheight =\n\n[plugins.github]\ntoken = \"secret\"\n";
+        fs::write(&m.path, broken).unwrap();
+        assert_eq!(read_local(&m), None);
+        for remote in [BTreeMap::new(), files(&[("config.toml", "width = 1000\n")])] {
+            let steps: Vec<(String, Option<String>, Step)> = plan(&root, &remote, at(1), &BTreeMap::new(), Mode::Both).into_iter().map(|(m, t, s)| (m.name, t, s)).collect();
+            assert!(matches!(steps.as_slice(), [(name, None, Step::Skip(_))] if name == "config.toml"), "{steps:?}");
+        }
+        assert_eq!(fs::read_to_string(&m.path).unwrap(), broken);
+        // an empty one still takes the gist's
+        fs::write(&m.path, "\n").unwrap();
+        let steps: Vec<Step> = plan(&root, &files(&[("config.toml", "width = 1000\n")]), at(1), &BTreeMap::new(), Mode::Both).into_iter().map(|(_, _, s)| s).collect();
+        assert_eq!(steps, [Step::Pull]);
         fs::remove_dir_all(root).unwrap();
     }
 
