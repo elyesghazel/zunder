@@ -51,6 +51,11 @@ pub struct Config {
     pub win_v: bool,
     /// Sync config, favorites, themes, plugins and keybinds through a private GitHub gist.
     pub sync: bool,
+    /// Your own search keywords: `[search_keywords] aur = "https://aur.archlinux.org/packages?K={q}"`
+    /// makes `aur zunder` open that search. Adds to the built-in ones (`g`, `yt`, `ghs`, `w`, `maps`,
+    /// `ddg`); an empty URL turns a built-in off.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub search_keywords: BTreeMap<String, String>,
     /// Values for plugin `@zunder.setting`s, by plugin file stem: `[plugins.github] token = "…"`.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub plugins: BTreeMap<String, BTreeMap<String, String>>,
@@ -81,6 +86,7 @@ impl Default for Config {
             clipboard_history: true,
             win_v: true,
             sync: true,
+            search_keywords: BTreeMap::new(),
             plugins: BTreeMap::new(),
         }
     }

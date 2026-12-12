@@ -65,7 +65,10 @@ hide_windows = []                            # window classes to leave out, e.g.
 | `start_windows` | on/off | windows on the start screen |
 | `start_apps` | number | apps on the start screen |
 | `hide_windows` | list | window classes the switcher and search never show (`hyprctl clients` shows the class) |
-| `disabled` | list | section titles to hide: `Calculator`, `Time`, `Convert`, `Windows`, `Apps`, `System`, `Shell`, `Clipboard`, `History`, `Themes`, `Emoji`, `Files`, `Other`, `Plugins` |
+| `disabled` | list | section titles to hide: `Calculator`, `Time`, `Convert`, `Windows`, `Apps`, `System`, `Shell`, `Clipboard`, `History`, `Themes`, `Emoji`, `Files`, `Search`, `Other`, `Plugins` |
+
+Search keywords (`yt lofi`, `gh zunder`) are a table: `[search_keywords]` with `key = "url with {q}"`,
+see [usage.md](usage.md#search-keywords). It has no entry on the settings page, edit config.toml.
 
 Search engines for `search_url`:
 

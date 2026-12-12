@@ -17,6 +17,8 @@
 | **Quick answers** | `15% of 80`, `255 in hex`, `days until dec 24`, `today + 3 weeks`; Enter copies |
 | **Conversion** | `5 km in mi`, `30c`, `2 gb in mib`, `100 usd in chf`: units and 160 currencies |
 | **Files** | files from your home folder show up as you type; `f name` for only files, images get a preview |
+| **Browse folders** | `~/Do`, `/etc/`, `./src/` list that folder; `Tab` completes, `Enter` opens |
+| **Search keywords** | `yt lofi`, `ghs zunder`, `g rust lifetimes` open that site's search; add your own in config.toml |
 | **Emoji** | `fire` already shows 🔥; `:heart` for the whole picker |
 | **Clipboard** | `clip`: clipboard history with fuzzy search; full text or image on the right; `Ctrl+F` pins a clip |
 | **Shell** | `> cmd` runs in your terminal or in the background |
@@ -79,6 +81,8 @@ zunder --version
 | `0xff`, `0b1010`, `255 in hex`, `0xff in dec` | number bases |
 | `days until dec 24`, `today + 3 weeks`, `2027-01-15 - today` | date math |
 | `readme`, `f readme` | files |
+| `~/Do`, `/etc/`, `./src/` | the entries of that folder, `Tab` completes the selected one |
+| `yt lofi`, `ghs zunder`, `w zurich` | a web search on that site |
 | `fire`, `:heart` | emoji |
 | `time in ny`, `tokyo time` | world clock |
 | `time in 2h in london`, `in 90 min in la` | the time there, later |
@@ -274,6 +278,54 @@ with the picture, its size and format.
 When `fd` isn't installed, `f <name>` shows an **Install fd** result instead: Enter opens a
 terminal with the right command for your system (`pacman`, `apt`, `dnf`, `zypper`, `winget` or
 `brew`). `clip` does the same for cliphist.
+
+### Browsing folders
+
+A query that starts with `~/`, `/`, `./` or `../` lists that folder instead of searching. What
+you typed after the last `/` filters the entries (fuzzy), so `~/Do` shows `Documents/` and
+`Downloads/`. Folders come first, then files. Hidden entries only show when the filter starts
+with a dot: `~/.con` finds `.config/`.
+
+- `Tab` types the selected entry into the query. A folder gets a trailing `/`, so you can keep
+  going: `~/Do` `Tab` -> `~/Documents/`, then `Tab` again to go one level deeper.
+- `Enter` opens the file or folder with its default app.
+- `Ctrl+K` has the same actions as for any file: open the containing folder, open a terminal
+  there, copy the path.
+
+It reads one folder, never recurses, and shows up to 100 entries (the last row says when there
+are more, type more letters to narrow it down). A folder that doesn't exist or can't be read
+shows a single note. Only one folder is read per keystroke, so it stays fast in `/usr/lib` too.
+`fd` is not needed for this.
+
+## Search keywords
+
+A short word, a space, then what to look for: the first row opens that search in your browser.
+
+| Type | Opens |
+|------|-------|
+| `g rust lifetimes` | Google |
+| `ddg privacy` | DuckDuckGo |
+| `yt lofi` | YouTube |
+| `ghs zunder` | GitHub |
+| `w zurich` | Wikipedia |
+| `maps bahnhof st gallen` | OpenStreetMap |
+
+The space is required, so `gimp` or `ytdl` are searched as usual and never turn into `g` or
+`yt`. Typing just `yt ` shows a hint row. The normal results and the default web search stay
+below the keyword row.
+
+Add your own, or change a built-in one, in `config.toml` (`{q}` is replaced by the URL-encoded
+text). An empty URL turns a built-in off:
+
+```toml
+[search_keywords]
+aur = "https://aur.archlinux.org/packages?K={q}"
+yt = "https://invidious.example/search?q={q}"   # replaces the built-in
+g = ""                                          # no `g` keyword
+```
+
+A plugin with the same prefix wins over the keyword, which is why GitHub search is `ghs`: the github plugin owns `gh`.
+The `q` plugin (quicklinks) still works; keywords are the same idea without typing `q` first.
 
 ## Emoji
 

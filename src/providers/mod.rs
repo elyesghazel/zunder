@@ -40,6 +40,7 @@ pub fn all() -> Vec<Box<dyn Provider>> {
         Box::new(themes::Themes),
         Box::new(emoji::Emoji),
         Box::new(files::Files),
+        Box::new(web::Keywords),
         Box::new(web::Web),
     ]
 }
