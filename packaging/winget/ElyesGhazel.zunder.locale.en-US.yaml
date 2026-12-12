@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+PackageIdentifier: ElyesGhazel.zunder
+PackageVersion: 0.6.0
+PackageLocale: en-US
+Publisher: Elyes Ghazel
+PublisherUrl: https://github.com/elyesghazel
+PublisherSupportUrl: https://github.com/elyesghazel/zunder/issues
+PackageName: zunder
+PackageUrl: https://github.com/elyesghazel/zunder
+License: MIT
+LicenseUrl: https://github.com/elyesghazel/zunder/blob/main/LICENSE
+Copyright: Copyright (c) 2026 Elyes Ghazel
+ShortDescription: Terminal-styled keyboard launcher with search, calculator, clipboard history and plugins.
+Description: zunder opens with a key, takes a query and shows apps, files, calculations, unit and currency conversions, emoji, clipboard history and more. Themes and plugins are plain files. The installer sets zunder up for the current user only, no admin needed.
+Moniker: zunder
+Tags:
+  - launcher
+  - search
+  - productivity
+  - clipboard
+  - calculator
+ReleaseNotesUrl: https://github.com/elyesghazel/zunder/releases/tag/v0.6.0
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0
