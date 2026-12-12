@@ -151,10 +151,11 @@ fn read_local(m: &Mapped) -> Option<String> {
         // favorites don't go through here: see `merge_favorites`
         Kind::Plain | Kind::Favorites => String::from_utf8(bytes).ok()?,
         Kind::Binds => {
-            // a shortcut on a pinned clip holds the clip's text: it stays here
+            // a shortcut on a pinned clip holds the clip's text, one on a plugin result its content: they stay here
             let text = String::from_utf8(bytes).ok()?;
             let binds: Vec<serde_json::Value> = serde_json::from_str(&text).ok()?;
-            let (clips, shared): (Vec<_>, Vec<_>) = binds.into_iter().partition(pinned_clip_bind);
+            let private = crate::providers::plugins::private_names();
+            let (clips, shared): (Vec<_>, Vec<_>) = binds.into_iter().partition(|b| pinned_clip_bind(b, &private));
             if clips.is_empty() { text } else { serde_json::to_string_pretty(&shared).ok()? }
         }
         Kind::Config => {
@@ -205,11 +206,12 @@ fn write_local(m: &Mapped, text: &str) -> Result<(), String> {
             }
             None => text.to_owned(),
         },
-        // shortcuts on pinned clips never went up: keep them, unless the gist took their combo
+        // shortcuts on pinned clips and private plugin results never went up: keep them, unless the gist took their combo
         Kind::Binds => {
             let mut binds: Vec<serde_json::Value> = serde_json::from_str(text).map_err(|_| format!("{} in the gist isn't a list of keybinds", m.name))?;
+            let private = crate::providers::plugins::private_names();
             let local: Vec<serde_json::Value> = fs::read_to_string(&m.path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-            let clips: Vec<serde_json::Value> = local.into_iter().filter(|b| pinned_clip_bind(b) && !binds.iter().any(|r| r.get("combo") == b.get("combo"))).collect();
+            let clips: Vec<serde_json::Value> = local.into_iter().filter(|b| pinned_clip_bind(b, &private) && !binds.iter().any(|r| r.get("combo") == b.get("combo"))).collect();
             if clips.is_empty() {
                 text.to_owned()
             } else {
@@ -231,9 +233,10 @@ fn write_local(m: &Mapped, text: &str) -> Result<(), String> {
     fs::rename(&tmp, &m.path).map_err(|e| format!("can't write {}: {e}", m.path.display()))
 }
 
-/// A keybind (from binds.json) whose item is a pinned clip.
-fn pinned_clip_bind(bind: &serde_json::Value) -> bool {
-    bind.pointer("/item/id").and_then(|id| id.as_str()).is_some_and(|id| class(id) == Class::Local && !id.is_empty())
+/// A keybind (from binds.json) whose item stays on this machine: a pinned clip, or a plugin
+/// result holding its content.
+fn pinned_clip_bind(bind: &serde_json::Value, private: &[String]) -> bool {
+    bind.get("item").is_some_and(|item| !id_of(item).is_empty() && class_of(item, private) == Class::Local)
 }
 
 fn bak_path(path: &Path) -> PathBuf {
@@ -552,6 +555,30 @@ fn class(id: &str) -> Class {
     }
 }
 
+/// Where a whole entry goes. Like `class`, but a `plugin:` entry that holds what the plugin
+/// returned (text to copy, a preview, a text pane) or comes from a plugin marked
+/// `@zunder.private` stays here. `private` lists the names of such plugins.
+fn class_of(e: &Entry, private: &[String]) -> Class {
+    let id = id_of(e);
+    let c = class(id);
+    if c != Class::Portable {
+        return c;
+    }
+    if let Some(rest) = id.strip_prefix("plugin:") {
+        if private.iter().any(|n| rest == n || rest.strip_prefix(n.as_str()).is_some_and(|r| r.starts_with(':'))) {
+            return Class::Local;
+        }
+        let filled = |key: &str| e.get(key).is_some_and(|v| !(v.is_null() || v.as_str() == Some("") || v.as_bool() == Some(false)));
+        let embeds = e.get("action").and_then(|a| a.as_object()).is_some_and(|a| a.contains_key("copy") || a.contains_key("copy_image"));
+        // the Ctrl+K menu is stored too, and its entries can copy
+        let menu = e.get("actions").and_then(|a| a.as_array()).is_some_and(|l| l.iter().any(|a| a.get("copy").is_some() || a.get("copy_image").is_some()));
+        if embeds || menu || filled("preview") || filled("text") {
+            return Class::Local;
+        }
+    }
+    c
+}
+
 fn id_of(e: &Entry) -> &str {
     e.get("id").and_then(|id| id.as_str()).unwrap_or_default()
 }
@@ -591,9 +618,9 @@ fn parse_list(text: &str, what: &str) -> Result<Vec<Entry>, String> {
 }
 
 /// The entries of one class, first of each id only.
-fn of_class(items: &[Entry], c: Class) -> Vec<Entry> {
+fn of_class(items: &[Entry], c: Class, private: &[String]) -> Vec<Entry> {
     let mut seen = std::collections::HashSet::new();
-    items.iter().filter(|e| class(id_of(e)) == c && seen.insert(id_of(e).to_owned())).cloned().collect()
+    items.iter().filter(|e| class_of(e, private) == c && seen.insert(id_of(e).to_owned())).cloned().collect()
 }
 
 /// One gist file's entries after the sync. `remote` is `None` when the gist doesn't have the
@@ -643,7 +670,7 @@ struct FavoritesPlan {
 /// `favorites-<os>.json`. Portable entries go to the first, this system's to the second, pinned
 /// clips nowhere. Each file merges per entry against the ids it had after the last sync (`base`).
 /// The local list keeps its order and pinned clips, and gets new entries at the end.
-fn merge_favorites(local: Option<&str>, remote: &BTreeMap<String, String>, base: &BTreeMap<String, Vec<String>>, mode: Mode, os: &str) -> Result<FavoritesPlan, String> {
+fn merge_favorites(local: Option<&str>, remote: &BTreeMap<String, String>, base: &BTreeMap<String, Vec<String>>, mode: Mode, os: &str, private: &[String]) -> Result<FavoritesPlan, String> {
     let os_name = favorites_os_name(os);
     let local_items = match local {
         Some(t) if !t.trim().is_empty() => parse_list(t, FAVORITES)?,
@@ -657,15 +684,15 @@ fn merge_favorites(local: Option<&str>, remote: &BTreeMap<String, String>, base:
         .as_deref()
         .unwrap_or_default()
         .iter()
-        .filter(|e| class(id_of(e)) == Class::System && made_on(id_of(e)) == Some(os))
+        .filter(|e| class_of(e, private) == Class::System && made_on(id_of(e)) == Some(os))
         .cloned()
         .collect();
 
     let mut plan = FavoritesPlan::default();
     let mut merged: Vec<Entry> = Vec::new();
     for (name, c, remote_all, extra) in [(FAVORITES.to_owned(), Class::Portable, shared, Vec::new()), (os_name, Class::System, own, moved)] {
-        let remote_items = remote_all.as_deref().map(|r| of_class(r, c));
-        let result = merge_class(&of_class(&local_items, c), remote_items.as_deref(), &extra, base.get(&name).map(Vec::as_slice), mode);
+        let remote_items = remote_all.as_deref().map(|r| of_class(r, c, private));
+        let result = merge_class(&of_class(&local_items, c, private), remote_items.as_deref(), &extra, base.get(&name).map(Vec::as_slice), mode);
         // compared with everything in the gist's file, so an old layout gets rewritten
         let differs = remote_all.as_ref() != Some(&result) && (remote_all.is_some() || !result.is_empty());
         let push = mode != Mode::Pull && differs;
@@ -680,7 +707,7 @@ fn merge_favorites(local: Option<&str>, remote: &BTreeMap<String, String>, base:
     // this machine's order, then what's new; pinned clips stay where they are
     let mut out: Vec<Entry> = Vec::new();
     for e in &local_items {
-        if class(id_of(e)) == Class::Local {
+        if class_of(e, private) == Class::Local {
             out.push(e.clone());
         } else if let Some(i) = merged.iter().position(|m| id_of(m) == id_of(e)) {
             out.push(merged.remove(i));
@@ -779,7 +806,7 @@ pub fn sync(mode: Mode) -> Result<Outcome, String> {
 fn sync_favorites(root: &Path, remote: &BTreeMap<String, String>, state: &mut State, mode: Mode, out: &mut Outcome, push: &mut serde_json::Map<String, serde_json::Value>) {
     let Some(m) = local_for(root, FAVORITES) else { return };
     let local = fs::read_to_string(&m.path).ok();
-    let plan = match merge_favorites(local.as_deref(), remote, &state.favorites, mode, std::env::consts::OS) {
+    let plan = match merge_favorites(local.as_deref(), remote, &state.favorites, mode, std::env::consts::OS, &crate::providers::plugins::private_names()) {
         Ok(plan) => plan,
         Err(e) => {
             out.ok = false;
@@ -1147,6 +1174,67 @@ mod tests {
         BTreeMap::new()
     }
 
+    fn favs(id_action: &[(&str, &str)]) -> String {
+        let items: Vec<String> = id_action.iter().map(|(id, rest)| format!(r#"{{"id":"{id}","title":"t"{rest}}}"#)).collect();
+        format!("[{}]", items.join(","))
+    }
+
+    #[test]
+    fn plugin_favorites_with_content_stay_local() {
+        let local = favs(&[
+            ("plugin:pass:work", r#","action":{"copy":"hunter2"}"#),
+            ("plugin:img:a", r#","action":{"copy_image":"/tmp/a.png"}"#),
+            ("plugin:p:menu", r#","action":{"open":"x"},"actions":[{"title":"Copy","copy":"s3cret"}]"#),
+            ("plugin:p:prev", r#","action":{"open":"x"},"preview":"private text""#),
+            ("plugin:p:text", r#","action":{"open":"x"},"text":{"Literal":"private text"}"#),
+            ("plugin:kill:1234", r#","action":{"run":"kill 1234"}"#),
+        ]);
+        let plan = merge_favorites(Some(&local), &BTreeMap::new(), &none(), Mode::Both, "linux", &[]).unwrap();
+        assert_eq!(pushed(&plan, FAVORITES), Some(vec!["plugin:kill:1234".to_owned()]));
+        let pushed_text = &plan.push.iter().find(|(n, _)| n == FAVORITES).unwrap().1;
+        assert!(!pushed_text.contains("hunter2") && !pushed_text.contains("s3cret") && !pushed_text.contains("private text"), "{pushed_text}");
+        // nothing is lost here
+        assert!(plan.local.is_none(), "{:?}", plan.local);
+    }
+
+    #[test]
+    fn private_plugin_favorites_stay_local() {
+        let local = favs(&[("plugin:Wi-Fi:home", r#","action":{"run":"x"}"#), ("plugin:Wi-Fi", r#","action":{"fill":"wifi "}"#), ("plugin:Wi-Fi Extra:a", r#","action":{"run":"y"}"#)]);
+        let plan = merge_favorites(Some(&local), &BTreeMap::new(), &none(), Mode::Both, "linux", &["Wi-Fi".to_owned()]).unwrap();
+        // a plugin whose name only starts the same is not private
+        assert_eq!(pushed(&plan, FAVORITES), Some(vec!["plugin:Wi-Fi Extra:a".to_owned()]));
+        let bind = serde_json::json!({"combo": "SUPER + W", "item": {"id": "plugin:Wi-Fi:home", "action": {"run": "x"}}});
+        assert!(pinned_clip_bind(&bind, &["Wi-Fi".to_owned()]));
+        assert!(!pinned_clip_bind(&bind, &[]));
+        let copy = serde_json::json!({"combo": "SUPER + W", "item": {"id": "plugin:p:a", "action": {"copy": "x"}}});
+        assert!(pinned_clip_bind(&copy, &[]));
+    }
+
+    #[test]
+    fn pull_keeps_local_plugin_content_and_survives_old_gists() {
+        let local = favs(&[("plugin:pass:work", r#","action":{"copy":"hunter2"}"#), ("cmd:settings", r#","action":{"run":"z"}"#)]);
+        // an older version pushed a secret-holding entry, which another machine still has there
+        let remote = files(&[("favorites.json", &favs(&[("plugin:pass:bank", r#","action":{"copy":"pw"}"#), ("cmd:settings", r#","action":{"run":"z"}"#), ("web:g", r#","action":{"open":"u"}"#)]))]);
+        for mode in [Mode::Pull, Mode::Both] {
+            let plan = merge_favorites(Some(&local), &remote, &none(), mode, "linux", &[]).unwrap();
+            let out = plan.local.expect("web:g arrives");
+            assert!(out.contains("plugin:pass:work") && out.contains("hunter2"), "{mode:?} kept: {out}");
+            assert!(out.contains("web:g") && !out.contains("plugin:pass:bank"), "{mode:?}: {out}");
+            if mode == Mode::Both {
+                // the next push drops the old entry from the gist
+                let gist = &plan.push.iter().find(|(n, _)| n == FAVORITES).unwrap().1;
+                assert!(!gist.contains("pass:bank") && !gist.contains("hunter2"), "{gist}");
+            }
+        }
+    }
+
+    #[test]
+    fn ordinary_plugin_favorites_still_sync() {
+        let local = favs(&[("plugin:kill:1", r#","action":{"run":"kill 1"}"#), ("plugin:gh:repo", r#","action":{"open":"https://x"}"#)]);
+        let plan = merge_favorites(Some(&local), &BTreeMap::new(), &none(), Mode::Both, "linux", &[]).unwrap();
+        assert_eq!(pushed(&plan, FAVORITES), Some(vec!["plugin:kill:1".to_owned(), "plugin:gh:repo".to_owned()]));
+    }
+
     #[test]
     fn classifies_favorite_ids() {
         for id in ["cmd:settings", "plugin:wifi", "plugin:github:My PRs", "web:rust", "ai:hi", "emoji:fire"] {
@@ -1169,7 +1257,7 @@ mod tests {
     #[test]
     fn favorites_split_by_kind() {
         let local = r#"[{"id":"app:kitty.desktop"},{"id":"cmd:settings"},{"id":"clip:00ff","title":"hunter2"},{"id":"plugin:wifi"},{"id":"file:/home/me/a.txt"}]"#;
-        let plan = merge_favorites(Some(local), &BTreeMap::new(), &none(), Mode::Both, "linux").unwrap();
+        let plan = merge_favorites(Some(local), &BTreeMap::new(), &none(), Mode::Both, "linux", &[]).unwrap();
         assert_eq!(pushed(&plan, "favorites.json").unwrap(), ["cmd:settings", "plugin:wifi"]);
         assert_eq!(pushed(&plan, "favorites-linux.json").unwrap(), ["app:kitty.desktop", "file:/home/me/a.txt"]);
         assert!(plan.push.iter().all(|(_, t)| !t.contains("clip:") && !t.contains("hunter2")));
@@ -1177,7 +1265,7 @@ mod tests {
         assert_eq!(plan.ids.len(), 2);
         // nothing new on either side: nothing to do
         let remote = files(&[("favorites.json", &plan.push[0].1), ("favorites-linux.json", &plan.push[1].1)]);
-        let again = merge_favorites(Some(local), &remote, &plan.ids, Mode::Both, "linux").unwrap();
+        let again = merge_favorites(Some(local), &remote, &plan.ids, Mode::Both, "linux", &[]).unwrap();
         assert_eq!((again.local, again.push), (None, Vec::new()));
     }
 
@@ -1189,7 +1277,7 @@ mod tests {
             ("favorites-linux.json", r#"[{"id":"app:zen.desktop"}]"#),
             ("favorites-windows.json", r#"[{"id":"app:C:\\Zen.lnk"}]"#),
         ]);
-        let plan = merge_favorites(Some(local), &remote, &none(), Mode::Both, "linux").unwrap();
+        let plan = merge_favorites(Some(local), &remote, &none(), Mode::Both, "linux", &[]).unwrap();
         // local order, pinned clip in place, the new ones at the end; nothing from Windows
         assert_eq!(ids(plan.local.as_deref().unwrap()), ["cmd:theme", "clip:00ff", "plugin:wifi", "app:kitty.desktop", "web:rust", "cmd:settings", "app:zen.desktop"]);
         assert_eq!(pushed(&plan, "favorites.json").unwrap(), ["cmd:theme", "plugin:wifi", "web:rust", "cmd:settings"]);
@@ -1203,11 +1291,11 @@ mod tests {
         // removed here: cmd:settings; removed elsewhere: web:rust; new elsewhere: emoji:fire
         let local = r#"[{"id":"cmd:theme"},{"id":"web:rust"}]"#;
         let remote = files(&[("favorites.json", r#"[{"id":"cmd:theme"},{"id":"cmd:settings"},{"id":"emoji:fire"}]"#)]);
-        let plan = merge_favorites(Some(local), &remote, &base, Mode::Both, "linux").unwrap();
+        let plan = merge_favorites(Some(local), &remote, &base, Mode::Both, "linux", &[]).unwrap();
         assert_eq!(ids(plan.local.as_deref().unwrap()), ["cmd:theme", "emoji:fire"]);
         assert_eq!(pushed(&plan, "favorites.json").unwrap(), ["cmd:theme", "emoji:fire"]);
         // without the ids of the last sync nothing is removed
-        let plan = merge_favorites(Some(local), &remote, &none(), Mode::Both, "linux").unwrap();
+        let plan = merge_favorites(Some(local), &remote, &none(), Mode::Both, "linux", &[]).unwrap();
         assert_eq!(ids(plan.local.as_deref().unwrap()), ["cmd:theme", "web:rust", "cmd:settings", "emoji:fire"]);
     }
 
@@ -1215,12 +1303,12 @@ mod tests {
     fn favorites_forced_modes() {
         let local = r#"[{"id":"cmd:theme","title":"mine"},{"id":"plugin:wifi"}]"#;
         let remote = files(&[("favorites.json", r#"[{"id":"emoji:fire"},{"id":"cmd:theme","title":"theirs"}]"#)]);
-        let pull = merge_favorites(Some(local), &remote, &none(), Mode::Pull, "linux").unwrap();
+        let pull = merge_favorites(Some(local), &remote, &none(), Mode::Pull, "linux", &[]).unwrap();
         assert!(pull.push.is_empty());
         let text = pull.local.unwrap();
         assert_eq!(ids(&text), ["cmd:theme", "emoji:fire"]);
         assert!(text.contains("theirs"));
-        let push = merge_favorites(Some(local), &remote, &none(), Mode::Push, "linux").unwrap();
+        let push = merge_favorites(Some(local), &remote, &none(), Mode::Push, "linux", &[]).unwrap();
         assert_eq!(push.local, None);
         assert_eq!(pushed(&push, "favorites.json").unwrap(), ["cmd:theme", "plugin:wifi"]);
     }
@@ -1230,13 +1318,13 @@ mod tests {
         // the old layout: everything in favorites.json, whoever pushed last
         let old = r#"[{"id":"cmd:theme"},{"id":"app:C:\\Users\\me\\Zen.lnk","icon":"C:\\zunder\\icons\\zen.png"},{"id":"app:zen.desktop"},{"id":"sys:Lock"},{"id":"clip:dead","title":"old secret"}]"#;
         let remote = files(&[("favorites.json", old)]);
-        let plan = merge_favorites(Some(r#"[{"id":"app:kitty.desktop"}]"#), &remote, &none(), Mode::Both, "linux").unwrap();
+        let plan = merge_favorites(Some(r#"[{"id":"app:kitty.desktop"}]"#), &remote, &none(), Mode::Both, "linux", &[]).unwrap();
         // the Linux app comes over, the Windows one, the unknown system command and the clip don't
         assert_eq!(ids(plan.local.as_deref().unwrap()), ["app:kitty.desktop", "cmd:theme", "app:zen.desktop"]);
         // the next layout goes up right away
         assert_eq!(pushed(&plan, "favorites.json").unwrap(), ["cmd:theme"]);
         assert_eq!(pushed(&plan, "favorites-linux.json").unwrap(), ["app:kitty.desktop", "app:zen.desktop"]);
-        let win = merge_favorites(None, &remote, &none(), Mode::Both, "windows").unwrap();
+        let win = merge_favorites(None, &remote, &none(), Mode::Both, "windows", &[]).unwrap();
         assert_eq!(ids(win.local.as_deref().unwrap()), ["cmd:theme", r"app:C:\Users\me\Zen.lnk"]);
     }
 

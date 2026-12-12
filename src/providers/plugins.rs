@@ -9,6 +9,7 @@
 //!     # @zunder.color  #89b4fa         its glyph's colour; without it one from the theme
 //!     # @zunder.setting token "GitHub token"   a value set in Settings → Plugins, passed
 //!                                              to the script as $ZUNDER_TOKEN
+//!     # @zunder.private                favorites and keybinds on its results never sync
 //!
 //! search:  called as `script <query>`; each stdout line is a result, either plain text
 //!          (Enter copies it) or JSON: {"title", "subtitle", "hint", "glyph", "action": {"open": "…"}}
@@ -43,6 +44,8 @@ pub struct Plugin {
     pub path: PathBuf,
     /// `@zunder.setting` lines, in header order.
     pub settings: Vec<PluginSetting>,
+    /// `@zunder.private`: its favorites and keybinds stay on this machine.
+    pub private: bool,
 }
 
 /// A value the user fills in for a plugin, stored in `[plugins.<file stem>]` in config.toml.
@@ -173,6 +176,11 @@ pub struct Plugins {
 pub struct Call {
     pub plugin: Plugin,
     pub arg: String,
+}
+
+/// The names of the installed plugins marked `@zunder.private`, as their ids spell them.
+pub fn private_names() -> Vec<String> {
+    scan().into_iter().filter(|p| p.private).map(|p| p.name).collect()
 }
 
 pub fn dir() -> PathBuf {
@@ -460,7 +468,7 @@ fn read_plugin(path: PathBuf) -> Option<Plugin> {
     let stem = path.file_stem()?.to_string_lossy().into_owned();
     let mut head = Vec::new();
     fs::File::open(&path).ok()?.take(4096).read_to_end(&mut head).ok()?;
-    let mut p = Plugin { name: stem.clone(), prefix: stem, glyph: "\u{f12e}".into(), command: false, color: None, path, settings: Vec::new() };
+    let mut p = Plugin { name: stem.clone(), prefix: stem, glyph: "\u{f12e}".into(), command: false, color: None, path, settings: Vec::new(), private: false };
     for line in String::from_utf8_lossy(&head).lines().take(30) {
         let Some((_, rest)) = line.split_once("@zunder.") else { continue };
         let (key, value) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
@@ -471,6 +479,7 @@ fn read_plugin(path: PathBuf) -> Option<Plugin> {
             "glyph" => p.glyph = unescape(&value),
             "mode" => p.command = value == "command",
             "color" => p.color = Some(value),
+            "private" => p.private = true,
             "setting" => p.settings.extend(parse_setting(&value)),
             _ => {}
         }
@@ -490,7 +499,7 @@ mod tests {
         let path = dir.join(name);
         fs::write(&path, script).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-        let plugin = Plugin { name: "t".into(), prefix: "t".into(), glyph: String::new(), command: false, color: None, path, settings: Vec::new() };
+        let plugin = Plugin { name: "t".into(), prefix: "t".into(), glyph: String::new(), command: false, color: None, path, settings: Vec::new(), private: false };
         Call { plugin, arg: "q".into() }
     }
 
@@ -564,6 +573,7 @@ mod tests {
             color: None,
             path: path.clone(),
             settings: Vec::new(),
+            private: false,
         };
         let mut values = std::collections::BTreeMap::new();
         values.insert("greeting".to_owned(), "hoi".to_owned());
@@ -618,6 +628,18 @@ mod tests {
     }
 
     /// `.ps1` headers use `#` comments too.
+    #[test]
+    fn reads_the_private_header() {
+        let dir = std::env::temp_dir().join(format!("zunder-private-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("secret"), dir.join("plain"));
+        std::fs::write(&a, "#!/bin/sh\n# @zunder.private\necho\n").unwrap();
+        std::fs::write(&b, "#!/bin/sh\necho\n").unwrap();
+        assert!(read_plugin(a).unwrap().private);
+        assert!(!read_plugin(b).unwrap().private);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn reads_powershell_headers() {
         let dir = std::env::temp_dir().join(format!("zunder-ps1-test-{}", std::process::id()));

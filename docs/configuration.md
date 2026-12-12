@@ -117,7 +117,7 @@ after one of the files changed; `sync = false` turns it off.
 | `plugins.json` | registry plugins and their commits; a pull installs the missing ones |
 | `binds-<os>.json` | global shortcuts, one file per system |
 
-Pinned clipboard entries never leave the machine. Locally there's still one `favorites.json`.
+Never synced, favorites and keybinds on: pinned clipboard entries, plugin results that hold content (a `copy` or `copy_image` action, or one in their Ctrl+K menu, or preview text), and every result of a plugin with the `@zunder.private` header. They stay on this machine and a pull never removes them. Locally there's still one `favorites.json`.
 
 Favorites merge per entry: a favorite added on one machine shows up on the others at the end
 of the list, and one removed on one machine goes on the others too. Your own order stays. The
