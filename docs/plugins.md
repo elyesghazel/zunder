@@ -47,6 +47,7 @@ A few comments near the top (first 30 lines) configure it. All of them are optio
 | `prefix` | file name | typing `<prefix> ` (with the space) hands the query to the plugin |
 | `glyph` | puzzle piece | Nerd Font icon, the character itself or `\uXXXX` ([cheat sheet](https://www.nerdfonts.com/cheat-sheet)) |
 | `mode` | `search` | `search` or `command` |
+| `private` | off | no value: favorites and keybinds on this plugin's results never sync (see Sync in [configuration](configuration.md)) |
 | `setting` | none | a value you fill in under Settings → Plugins, see below. Repeat it for more |
 
 ## Settings
