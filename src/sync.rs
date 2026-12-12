@@ -149,7 +149,14 @@ fn read_local(m: &Mapped) -> Option<String> {
     let bytes = fs::read(&m.path).ok()?;
     let text = match m.kind {
         // favorites don't go through here: see `merge_favorites`
-        Kind::Plain | Kind::Binds | Kind::Favorites => String::from_utf8(bytes).ok()?,
+        Kind::Plain | Kind::Favorites => String::from_utf8(bytes).ok()?,
+        Kind::Binds => {
+            // a shortcut on a pinned clip holds the clip's text: it stays here
+            let text = String::from_utf8(bytes).ok()?;
+            let binds: Vec<serde_json::Value> = serde_json::from_str(&text).ok()?;
+            let (clips, shared): (Vec<_>, Vec<_>) = binds.into_iter().partition(pinned_clip_bind);
+            if clips.is_empty() { text } else { serde_json::to_string_pretty(&shared).ok()? }
+        }
         Kind::Config => {
             // one that doesn't parse can't be stripped of its plugin values: `plan` skips it
             let text = String::from_utf8(bytes).ok()?;
@@ -198,8 +205,20 @@ fn write_local(m: &Mapped, text: &str) -> Result<(), String> {
             }
             None => text.to_owned(),
         },
+        // shortcuts on pinned clips never went up: keep them, unless the gist took their combo
+        Kind::Binds => {
+            let mut binds: Vec<serde_json::Value> = serde_json::from_str(text).map_err(|_| format!("{} in the gist isn't a list of keybinds", m.name))?;
+            let local: Vec<serde_json::Value> = fs::read_to_string(&m.path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+            let clips: Vec<serde_json::Value> = local.into_iter().filter(|b| pinned_clip_bind(b) && !binds.iter().any(|r| r.get("combo") == b.get("combo"))).collect();
+            if clips.is_empty() {
+                text.to_owned()
+            } else {
+                binds.extend(clips);
+                serde_json::to_string_pretty(&binds).map_err(|e| e.to_string())?
+            }
+        }
         // favorites arrive already merged with the local list
-        Kind::Plain | Kind::Binds | Kind::Favorites => text.to_owned(),
+        Kind::Plain | Kind::Favorites => text.to_owned(),
     };
     if let Some(dir) = m.path.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("can't create {}: {e}", dir.display()))?;
@@ -210,6 +229,11 @@ fn write_local(m: &Mapped, text: &str) -> Result<(), String> {
     let tmp = m.path.with_extension("sync-part");
     fs::write(&tmp, text).map_err(|e| format!("can't write {}: {e}", tmp.display()))?;
     fs::rename(&tmp, &m.path).map_err(|e| format!("can't write {}: {e}", m.path.display()))
+}
+
+/// A keybind (from binds.json) whose item is a pinned clip.
+fn pinned_clip_bind(bind: &serde_json::Value) -> bool {
+    bind.pointer("/item/id").and_then(|id| id.as_str()).is_some_and(|id| class(id) == Class::Local && !id.is_empty())
 }
 
 fn bak_path(path: &Path) -> PathBuf {
@@ -998,6 +1022,31 @@ mod tests {
         fs::write(&m.path, "\n").unwrap();
         let steps: Vec<Step> = plan(&root, &files(&[("config.toml", "width = 1000\n")]), at(1), &BTreeMap::new(), Mode::Both).into_iter().map(|(_, _, s)| s).collect();
         assert_eq!(steps, [Step::Pull]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Ctrl+B works on pinned clips too, and binds.json keeps the whole item: the clip's text
+    /// went to the gist in binds-<os>.json, though pinned clips never leave favorites.json.
+    #[test]
+    fn pinned_clip_binds_stay_local() {
+        let root = tmp("clipbinds");
+        let m = local_for(&root, &binds_name()).unwrap();
+        let clip = r#"{"combo":"SUPER + P","item":{"id":"clip:00ff","title":"hunter2","action":{"copy":"hunter2"}}}"#;
+        let app = r#"{"combo":"SUPER + K","item":{"id":"app:kitty.desktop","title":"kitty","action":{"run":"kitty"}}}"#;
+        fs::write(&m.path, format!("[{clip},{app}]")).unwrap();
+        let text = read_local(&m).unwrap();
+        assert!(!text.contains("hunter2") && text.contains("kitty.desktop"), "{text}");
+        // a pull keeps the clip's shortcut, unless the gist bound its combo to something else
+        write_local(&m, &format!("[{app}]")).unwrap();
+        let now = fs::read_to_string(&m.path).unwrap();
+        assert!(now.contains("hunter2") && now.contains("kitty.desktop"), "{now}");
+        assert_eq!(read_local(&m).unwrap(), text);
+        let taken = r#"[{"combo":"SUPER + P","item":{"id":"cmd:settings","title":"Settings","action":{"run":"x"}}}]"#;
+        write_local(&m, taken).unwrap();
+        assert_eq!(fs::read_to_string(&m.path).unwrap(), taken);
+        // without clips the file goes up as it is
+        fs::write(&m.path, format!("[{app}]")).unwrap();
+        assert_eq!(read_local(&m).unwrap(), format!("[{app}]"));
         fs::remove_dir_all(root).unwrap();
     }
 
