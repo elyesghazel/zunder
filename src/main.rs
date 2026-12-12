@@ -1,28 +1,7 @@
 // release builds on Windows are a GUI app: no console window next to the launcher
 #![cfg_attr(all(windows, not(debug_assertions), not(feature = "console")), windows_subsystem = "windows")]
 
-mod actions;
-mod auth;
-mod changelog_window;
-// Linux keeps its history in cliphist; the tests run everywhere
-#[cfg(any(not(target_os = "linux"), test))]
-#[cfg_attr(target_os = "linux", allow(dead_code))]
-mod clips;
-mod config;
-mod engine;
-mod history;
-mod import;
-mod ipc;
-mod item;
-mod platform;
-mod providers;
-mod registry;
-mod settings_window;
-mod setup;
-mod store;
-mod sync;
-mod theme;
-mod ui;
+use zunder::{auth, import, ipc, registry, setup, sync, ui};
 
 use std::process::ExitCode;
 

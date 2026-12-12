@@ -75,6 +75,11 @@ impl Apps {
         Apps { apps: scan_all() }
     }
 
+    /// A fixed app list instead of the installed apps (tests and benchmarks).
+    pub fn with_apps(apps: Vec<App>) -> Self {
+        Apps { apps }
+    }
+
     fn item(&self, app: &App, score: i64) -> Item {
         Item { score, ..item(app) }
     }

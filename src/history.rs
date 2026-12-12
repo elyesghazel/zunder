@@ -40,6 +40,11 @@ impl History {
         self.save();
     }
 
+    /// Count a launch without writing the file (tests and benchmarks).
+    pub fn bump_in_memory(&mut self, id: &str) {
+        *self.counts.entry(id.to_owned()).or_default() += 1;
+    }
+
     /// At least `n` launches, for imports (running it twice doesn't double anything).
     pub fn raise_to(&mut self, id: &str, n: u32) {
         let count = self.counts.entry(id.to_owned()).or_default();

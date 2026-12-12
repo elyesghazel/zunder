@@ -50,6 +50,11 @@ pub struct Windows {
 }
 
 impl Windows {
+    /// No desktop files read: icons fall back to the window class (tests and benchmarks).
+    pub fn bare() -> Self {
+        Windows { icons: HashMap::new() }
+    }
+
     pub fn load() -> Self {
         let mut w = Windows { icons: HashMap::new() };
         w.reload();

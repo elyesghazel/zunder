@@ -111,6 +111,18 @@ impl Engine {
         }
     }
 
+    /// An engine over the given providers and no saved state (tests and benchmarks).
+    pub fn with_providers(providers: Vec<Box<dyn Provider>>) -> Self {
+        Engine {
+            providers,
+            plugins: providers::plugins::Plugins::empty(),
+            history: History::default(),
+            favorites: Favorites { items: Vec::new() },
+            binds: Binds { list: Vec::new() },
+            matcher: SkimMatcherV2::default().ignore_case(),
+        }
+    }
+
     /// Section titles that can be turned on and off.
     pub fn provider_titles(&self) -> Vec<String> {
         self.providers.iter().map(|p| p.title().to_owned()).filter(|t| t != "Settings" && t != "Setup").chain(["Plugins".to_owned()]).collect()
