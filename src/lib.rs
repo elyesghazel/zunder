@@ -16,6 +16,7 @@ pub mod ipc;
 pub mod item;
 pub mod platform;
 pub mod providers;
+pub mod rank;
 pub mod registry;
 pub mod settings_window;
 pub mod setup;

@@ -24,12 +24,16 @@ pub struct Ctx<'a> {
     /// Opened with ALT+TAB: windows only, previous window preselected.
     pub switch: bool,
     matcher: &'a SkimMatcherV2,
+    /// The query as `rank::bonus` wants it.
+    lower: String,
 }
 
 impl Ctx<'_> {
-    /// Fuzzy score of the query against `text`, `None` if it does not match.
+    /// Fuzzy score of the query against `text`, `None` if it does not match. A name that starts
+    /// with the query, or whose word initials spell it (`gc`, Google Chrome), scores higher than
+    /// the same letters scattered through it.
     pub fn score(&self, text: &str) -> Option<i64> {
-        self.matcher.fuzzy_match(text, self.query)
+        self.matcher.fuzzy_match(text, self.query).map(|s| s + crate::rank::bonus(&self.lower, text))
     }
 
     /// Fuzzy score of an arbitrary `pattern` (e.g. the part after a prefix).
@@ -151,7 +155,8 @@ impl Engine {
 
     pub fn search(&self, query: &str, windows: &[Client], switch: bool) -> (Vec<Section>, Vec<(String, Job)>) {
         let query = query.trim_start();
-        let cx = Ctx { query, windows, history: &self.history, switch, matcher: &self.matcher };
+        let lower = query.trim_end().to_lowercase();
+        let cx = Ctx { query, windows, history: &self.history, switch, matcher: &self.matcher, lower };
         let providers = self.providers.iter().map(|p| p.as_ref()).chain([&self.plugins as &dyn Provider]);
         let all: Vec<&dyn Provider> = {
             let cfg = crate::config::get();
