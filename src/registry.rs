@@ -378,7 +378,7 @@ impl Registry {
     fn save_installed(&self, map: &BTreeMap<String, Installed>) -> Result<(), String> {
         fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
         let json = serde_json::to_string_pretty(map).map_err(|e| e.to_string())?;
-        fs::write(self.dir.join(INSTALLED), json + "\n").map_err(|e| format!("can't write {INSTALLED}: {e}"))
+        crate::store::write_atomic(&self.dir.join(INSTALLED), (json + "\n").as_bytes()).map_err(|e| format!("can't write {INSTALLED}: {e}"))
     }
 
     /// Download, verify and write one plugin. `old` is the install it replaces: its file goes

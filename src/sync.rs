@@ -694,7 +694,7 @@ pub fn sync(mode: Mode) -> Result<Outcome, String> {
     if let Some(g) = &gist {
         state.gist = g.id.clone();
     }
-    crate::store::write_json(&state_path(), &state);
+    crate::store::write_json(&state_path(), &state)?;
     if mode != Mode::Push
         && let Some(pins) = remote.get("plugins.json").and_then(|t| serde_json::from_str::<BTreeMap<String, String>>(t).ok())
     {

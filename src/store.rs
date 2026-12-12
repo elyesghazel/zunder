@@ -2,7 +2,8 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -20,16 +21,36 @@ pub(crate) fn read_json<T: for<'de> Deserialize<'de> + Default>(path: &PathBuf) 
     fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
-pub(crate) fn write_json<T: Serialize>(path: &PathBuf, value: &T) {
+/// Write `path` as a whole or not at all: the bytes go to a temp file next to it, which then
+/// replaces it. A crash or a full disk mid-write leaves the old file, never half a new one.
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
     if let Some(dir) = path.parent() {
-        let _ = fs::create_dir_all(dir);
+        fs::create_dir_all(dir)?;
     }
-    match serde_json::to_string_pretty(value) {
-        Ok(json) => {
-            let _ = fs::write(path, json);
-        }
-        Err(e) => eprintln!("zunder: can't write {}: {e}", path.display()),
+    // unique per writer, so two processes (or threads) writing the same file don't share it
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{}-{}.tmp", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
+    let tmp = path.with_file_name(name);
+    let result = (|| {
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
     }
+    result
+}
+
+pub(crate) fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
+    let json = serde_json::to_string_pretty(value).map_err(|e| format!("can't write {}: {e}", path.display()))?;
+    write_atomic(path, json.as_bytes()).map_err(|e| {
+        let e = format!("can't write {}: {e}", path.display());
+        eprintln!("zunder: {e}");
+        e
+    })
 }
 
 /// A saved copy of an item, stripped of per-search state.
@@ -66,7 +87,7 @@ impl Favorites {
             self.items.push(snapshot(item));
             true
         };
-        write_json(&Self::path(), &self.items);
+        let _ = write_json(&Self::path(), &self.items);
         added
     }
 }
@@ -126,7 +147,7 @@ impl Binds {
     }
 
     fn save(&self) -> Result<String, String> {
-        write_json(&Self::path(), &self.list);
+        write_json(&Self::path(), &self.list)?;
         crate::platform::install_binds(&self.list)
     }
 }
@@ -161,7 +182,33 @@ pub fn launches() -> Vec<Entry> {
 
 #[cfg(test)]
 mod tests {
-    use super::bind_key;
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("zunder-store-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// The new contents replace the file instead of being written into it: a second name for
+    /// the old file (a hard link) still has the old bytes, so a reader or a crash never sees a
+    /// half-written one. `fs::write` truncated the file in place.
+    #[cfg(unix)]
+    #[test]
+    fn json_files_are_replaced_whole() {
+        let dir = tmp("atomic");
+        let path = dir.join("favorites.json");
+        write_json(&path, &vec!["old"]).unwrap();
+        fs::hard_link(&path, dir.join("seen-by-a-reader")).unwrap();
+        write_json(&path, &vec!["new"]).unwrap();
+        assert_eq!(read_json::<Vec<String>>(&path), ["new"]);
+        assert_eq!(read_json::<Vec<String>>(&dir.join("seen-by-a-reader")), ["old"]);
+        // no temp files left behind
+        let left: Vec<_> = fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(left.len(), 2, "{left:?}");
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn bind_keys_are_stable() {

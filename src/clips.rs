@@ -88,13 +88,11 @@ fn key(kind: u8, bytes: &[u8]) -> String {
     format!("{:016x}", crate::store::fnv1a(&tagged))
 }
 
-/// Only the watcher thread writes; the rename keeps `clip` from reading half a file.
+/// Only the watcher thread writes; the atomic write keeps `clip` from reading half a file.
 fn save(clip: Clip) {
     let mut clips = list();
     let dropped = push(&mut clips, clip, CAP);
-    let tmp = dir().join("index.json.tmp");
-    crate::store::write_json(&tmp, &clips);
-    if fs::rename(&tmp, index()).is_err() {
+    if crate::store::write_json(&index(), &clips).is_err() {
         return;
     }
     for old in dropped {
