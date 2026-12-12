@@ -3,7 +3,7 @@
 use fuzzy_matcher::FuzzyMatcher;
 use fuzzy_matcher::skim::SkimMatcherV2;
 
-use crate::history::History;
+use crate::history::{History, Picks};
 use crate::store::{Binds, Favorites};
 use crate::item::Item;
 use crate::providers::{self, windows::Client};
@@ -94,11 +94,21 @@ pub struct Engine {
     pub plugins: providers::plugins::Plugins,
     pub history: History,
     pub favorites: Favorites,
+    pub picks: Picks,
     pub binds: Binds,
     matcher: SkimMatcherV2,
 }
 
 const PER_SECTION: usize = 12;
+
+/// Added to a favorite that matches the query.
+///
+/// The rule: a favorite beats non-favorites that match about as well, but it is a boost, not an
+/// override. App names score double, so a name-prefix match is worth ~300 more than scattered
+/// letters (see `rank`); 200 is less than that, so an exact or prefix match on a non-favorite
+/// still beats a scattered hit on a favorite, and more than the history boost of a very
+/// well-used non-favorite (150), so favorites lead the equal matches.
+const FAVORITE_BOOST: i64 = 200;
 
 impl Engine {
     pub fn new() -> Self {
@@ -110,6 +120,7 @@ impl Engine {
             plugins: providers::plugins::Plugins::load(),
             history: History::load(),
             favorites: Favorites::load(),
+            picks: Picks::load(),
             binds: Binds::load(),
             matcher: SkimMatcherV2::default().ignore_case(),
         }
@@ -122,6 +133,7 @@ impl Engine {
             plugins: providers::plugins::Plugins::empty(),
             history: History::default(),
             favorites: Favorites { items: Vec::new() },
+            picks: Picks::default(),
             binds: Binds { list: Vec::new() },
             matcher: SkimMatcherV2::default().ignore_case(),
         }
@@ -149,6 +161,7 @@ impl Engine {
         let t = Instant::now();
         self.history = History::load();
         self.favorites = Favorites::load();
+        self.picks = Picks::load();
         self.binds = Binds::load();
         timing("  reload history", t);
     }
@@ -168,18 +181,30 @@ impl Engine {
             None => all,
         };
 
+        let picks = self.picks.boosts_at(query, crate::history::now());
         let jobs: Vec<(String, Job)> = active.iter().filter_map(|p| p.deferred(&cx)).collect();
         let mut sections: Vec<(i64, Section)> = active
             .into_iter()
             .flat_map(|p| {
                 let mut items = p.search(&cx);
-                items.sort_by_key(|x| std::cmp::Reverse(x.score));
-                let Some(best) = items.first().map(|i| i.score) else { return Vec::new() };
-                if !query.is_empty() && exclusive.is_none() {
-                    // skim matches very loosely; drop the long tail of scattered-letter hits
+                let Some(best) = items.iter().map(|i| i.score).max() else { return Vec::new() };
+                let narrow = !query.is_empty() && exclusive.is_none();
+                if narrow {
+                    // skim matches very loosely; drop the long tail of scattered-letter hits,
+                    // but not a favorite or a remembered pick: those were asked for
                     if best > 0 {
-                        items.retain(|i| i.score >= best / 3);
+                        items.retain(|i| i.score >= best / 3 || self.favorites.contains(&i.id) || picks.contains_key(i.id.as_str()));
                     }
+                    for i in &mut items {
+                        if self.favorites.contains(&i.id) {
+                            i.score += FAVORITE_BOOST;
+                        }
+                        i.score += picks.get(i.id.as_str()).copied().unwrap_or(0);
+                    }
+                }
+                items.sort_by_key(|x| std::cmp::Reverse(x.score));
+                let best = items.first().map_or(best, |i| i.score);
+                if narrow {
                     items.truncate(PER_SECTION);
                 }
                 split_groups(p.title(), items)

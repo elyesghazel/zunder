@@ -77,7 +77,9 @@ fn favorite_beats_similar_match() {
     let mut e = engine(NAMES);
     fav(&mut e, "Wolf Mirror Tool");
     let got = order(&e, "fir", &[]);
-    assert!(got.iter().position(|t| t.ends_with("Wolf Mirror Tool")) < got.iter().position(|t| t.ends_with("Config Interface Tool")), "{got:?}");
+    let wolf = got.iter().position(|t| t.ends_with("Wolf Mirror Tool"));
+    let config = got.iter().position(|t| t.ends_with("Config Interface Tool")).unwrap_or(usize::MAX);
+    assert!(wolf.is_some_and(|w| w < config), "{got:?}");
 }
 
 #[test]
@@ -101,4 +103,40 @@ fn open_window_ranks_above_launching_the_app() {
     }
     let got = order(&e, "fir", &wins);
     assert_eq!(got[0], "Windows/Inbox - Mozilla Firefox", "{got:?}");
+}
+
+#[test]
+fn remembered_pick_leads_for_the_same_query() {
+    let mut e = engine(NAMES);
+    assert_eq!(first(&e, "f"), "Apps/Firefox");
+    let before = order(&e, "fi", &[]);
+    assert_eq!(before[0], "Apps/Firefox");
+    for _ in 0..3 {
+        e.picks.record_at("f", &id("Files"), zunder::history::now());
+    }
+    let got = order(&e, "f", &[]);
+    assert_eq!(got[0], "Apps/Files", "{got:?}");
+    // a different query is not steered by it
+    assert_eq!(first(&e, "fir"), "Apps/Firefox");
+}
+
+#[test]
+fn pick_for_a_longer_query_helps_its_prefix() {
+    let mut e = engine(&["Files", "Fireworks Designer", "Firefox Developer Tools"]);
+    let got = order(&e, "fi", &[]);
+    let other = got.iter().find(|t| !t.ends_with("Fireworks Designer")).cloned().unwrap();
+    for _ in 0..3 {
+        e.picks.record_at("firew", &id("Fireworks Designer"), zunder::history::now());
+    }
+    let got2 = order(&e, "fi", &[]);
+    assert_eq!(got2[0], "Apps/Fireworks Designer", "{got:?} -> {got2:?} ({other})");
+}
+
+#[test]
+fn pick_does_not_hide_better_matches_of_other_queries() {
+    let mut e = engine(NAMES);
+    e.picks.record_at("gc", &id("Config Interface Tool"), zunder::history::now());
+    let got = order(&e, "gc", &[]);
+    // one pick is a nudge, the acronym match still leads
+    assert_eq!(got[0], "Apps/Google Chrome", "{got:?}");
 }
