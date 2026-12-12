@@ -94,6 +94,11 @@ fn time_hint(at: i64, now: DateTime<Local>) -> String {
 /// Id prefix of pinned clips in favorites.json.
 pub const PINNED: &str = "clip:";
 
+/// A clipboard history entry or a pinned clip: what Shift+Enter can paste.
+pub fn is_clip(item: &Item) -> bool {
+    item.pin.is_some() || item.id.starts_with(PINNED)
+}
+
 /// A favorite holding the content of a history entry (its `pin`), so it outlives the history.
 /// Text is copied straight from favorites.json, images from ~/.local/share/zunder/clips.
 pub fn pinned(pin: &str, entry: &Item) -> Option<Item> {

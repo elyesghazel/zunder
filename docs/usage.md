@@ -16,7 +16,7 @@
 | **Calculator** | `2^10/3`, `sqrt(2)*pi`, Enter copies |
 | **Quick answers** | `15% of 80`, `255 in hex`, `days until dec 24`, `today + 3 weeks`; Enter copies |
 | **Conversion** | `5 km in mi`, `30c`, `2 gb in mib`, `100 usd in chf`: units and 160 currencies |
-| **Files** | files from your home folder show up as you type; `f name` for only files, images get a preview |
+| **Files** | files from your home folder show up as you type; `f name` for only files, `recent` for the files you opened last, images get a preview |
 | **Browse folders** | `~/Do`, `/etc/`, `./src/` list that folder; `Tab` completes, `Enter` opens |
 | **Search keywords** | `yt lofi`, `ghs zunder`, `g rust lifetimes` open that site's search; add your own in config.toml |
 | **Emoji** | `fire` already shows 🔥; `:heart` for the whole picker |
@@ -87,6 +87,7 @@ zunder --version
 | `time in ny`, `tokyo time` | world clock |
 | `time in 2h in london`, `in 90 min in la` | the time there, later |
 | `3pm in ny`, `9am tokyo`, `3pm ny in zurich` | time conversion |
+| `recent` | your 5 most recently opened files |
 | `clip`, `clip ssh` | clipboard history, by day (today, yesterday, last week…) |
 | `history`, `history firefox` | everything you ran from zunder |
 | `> htop` | run a command |
@@ -275,6 +276,14 @@ rank first. Enter opens the file with its default app. Files can be favorites an
 Image results (`f png`, `f wallpaper`, or images among the inline results) open a preview pane
 with the picture, its size and format.
 
+### Recent files
+
+`recent`, or `f ` with nothing after it, lists the 5 newest files from your desktop's recent-files
+list (`~/.local/share/recently-used.xbel`, the one GTK apps like Files, Evince or gedit fill),
+skipping files that are gone. Enter opens one. The same files also rank higher when you search for
+files by name, the newest most. zunder reads the list again only when it changes. This is Linux
+only; on Windows and macOS there is no such list, so `recent` stays empty.
+
 When `fd` isn't installed, `f <name>` shows an **Install fd** result instead: Enter opens a
 terminal with the right command for your system (`pacman`, `apt`, `dnf`, `zypper`, `winget` or
 `brew`). `clip` does the same for cliphist.
@@ -336,7 +345,7 @@ or the GitHub shortcode: `:red hea` → ❤️. Enter copies.
 ## Clipboard
 
 `clip` shows your clipboard history, newest first, images included. Text after `clip ` fuzzy
-searches it. Enter copies the entry again. The pane on the right shows the selected entry in full:
+searches it. Enter copies the entry again; **Shift+Enter pastes it** (Linux, see below). The pane on the right shows the selected entry in full:
 the whole text, scrollable and wrapped, or the image.
 
 Entries are grouped by when you copied them: Today, Yesterday, 3 days ago, Last week… Pinned
@@ -365,6 +374,18 @@ Ctrl+F pins an entry. zunder saves its content (text in `favorites.json`, images
 `~/.local/share/zunder/clips`), so it stays even after the history drops it. Pinned clips sit at the
 top of `clip` and on the start screen with your other favorites; Enter copies them again, Ctrl+F
 unpins.
+
+### Pasting (Linux)
+
+Shift+Enter puts the entry on the clipboard, closes zunder, goes back to the window that was active
+before zunder opened and presses Ctrl+V there. In terminals (kitty, foot, alacritty, wezterm,
+ghostty, konsole, gnome-terminal) it presses Ctrl+Shift+V instead. This uses `hyprctl dispatch
+sendshortcut`, which works with the classic and the Lua Hyprland config; if that fails and `wtype` is
+installed, zunder falls back to it. The footer shows which key does what.
+
+The `clip_paste` setting picks the key: `shift-enter` (default), `enter` (plain Enter pastes,
+Shift+Enter only copies) or `off` (copy only). It also works on pinned clips. On Windows and macOS
+clips are only copied for now: paste with Ctrl+V or Cmd+V.
 
 ## Shell
 

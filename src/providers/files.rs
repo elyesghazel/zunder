@@ -1,5 +1,6 @@
 //! Files in your home folder, via `fd`. A few show up in every search from 3 letters on;
-//! `f <name>` or `file <name>` searches only files and shows more.
+//! `f <name>` or `file <name>` searches only files and shows more. `recent` (or `f ` with nothing
+//! after it) lists the newest files from GTK's recent-files list, which also rank higher in search.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -13,6 +14,8 @@ const PREFIXES: &[&str] = &["file ", "f "];
 /// Results in the normal search / with the prefix.
 const INLINE: usize = 5;
 const FULL: usize = 60;
+/// Rows for `recent`.
+const RECENT: usize = 5;
 /// Folders full of files nobody searches for by name.
 const SKIP: &[&str] = &[
     "node_modules", "target", "go/pkg", "__pycache__", ".venv", "venv", "site-packages",
@@ -24,6 +27,10 @@ const SKIP: &[&str] = &[
 const BROWSE_SHOWN: usize = 100;
 const BROWSE_SCANNED: usize = 20_000;
 
+fn is_recent(query: &str) -> bool {
+    query.trim() == "recent"
+}
+
 fn prefixed(query: &str) -> Option<&str> {
     PREFIXES.iter().find_map(|p| query.strip_prefix(p)).map(str::trim)
 }
@@ -34,14 +41,18 @@ impl Provider for Files {
     }
 
     fn exclusive(&self, query: &str) -> bool {
-        prefixed(query).is_some() || split_path(query).is_some()
+        prefixed(query).is_some() || is_recent(query) || split_path(query).is_some()
     }
 
     fn search(&self, cx: &Ctx) -> Vec<Item> {
+        if is_recent(cx.query) {
+            return recent_items();
+        }
         if let Some(path) = split_path(cx.query) {
             return browse(&path, |pattern, text| cx.matcher_score(pattern, text));
         }
         match prefixed(cx.query) {
+            Some("") if !super::recent::newest(1).is_empty() => recent_items(),
             Some("") => vec![Item {
                 title: "type a file or folder name".into(),
                 subtitle: "searches your home folder with fd".into(),
@@ -171,6 +182,25 @@ fn size_text(path: &Path) -> String {
     }
 }
 
+/// The newest recent files, or a note when there are none.
+fn recent_items() -> Vec<Item> {
+    let home = dirs::home_dir().unwrap_or_default().to_string_lossy().into_owned();
+    let items: Vec<Item> = super::recent::newest(RECENT)
+        .into_iter()
+        .enumerate()
+        .map(|(i, path)| file_item(path, 1000 - i as i64, &home, "recent"))
+        .collect();
+    if !items.is_empty() {
+        return items;
+    }
+    vec![Item {
+        title: "no recent files".into(),
+        subtitle: "files you open in other apps show up here".into(),
+        glyph: "\u{f15b}".into(),
+        ..Default::default()
+    }]
+}
+
 /// `fd` over $HOME (hidden and git-ignored files skipped), ranked by how well the name matches.
 fn find(term: &str, limit: usize) -> Vec<Item> {
     let home = dirs::home_dir().unwrap_or_default();
@@ -196,6 +226,7 @@ fn find(term: &str, limit: usize) -> Vec<Item> {
         return if limit == INLINE { Vec::new() } else { vec![super::missing_tool("fd", "finds the files", "")] };
     };
     let home_str = home.to_string_lossy().into_owned();
+    let recent = super::recent::boosts();
     let mut found: Vec<(i64, String)> = String::from_utf8_lossy(&out.stdout)
         .lines()
         .map(|p| p.trim_end_matches('/').to_owned())
@@ -214,7 +245,8 @@ fn find(term: &str, limit: usize) -> Vec<Item> {
             } else {
                 100
             } - depth * 10
-                - name.len() as i64 / 4;
+                - name.len() as i64 / 4
+                + recent.get(&p).copied().unwrap_or(0);
             (score, p)
         })
         .collect();
@@ -222,25 +254,28 @@ fn find(term: &str, limit: usize) -> Vec<Item> {
     found
         .into_iter()
         .take(limit)
-        .map(|(score, path)| {
-            let p = Path::new(&path);
-            let is_dir = p.is_dir();
-            let content_type = if is_dir { String::new() } else { gtk4::gio::content_type_guess(Some(&path), None).0.to_string() };
-            let parent = p.parent().map(|d| d.to_string_lossy().replacen(&home_str, "~", 1)).unwrap_or_default();
-            Item {
-                id: format!("file:{path}"),
-                title: p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone()),
-                subtitle: parent,
-                hint: if is_dir { "folder".into() } else { "file".into() },
-                glyph: if is_dir { "\u{f07b}".into() } else { "\u{f15b}".into() },
-                icon: icon_name(&content_type, is_dir),
-                image: content_type.starts_with("image/").then(|| path.clone()),
-                action: Action::Open(path.clone()),
-                score,
-                ..Default::default()
-            }
-        })
+        .map(|(score, path)| file_item(path, score, &home_str, ""))
         .collect()
+}
+
+/// A result row for a file or folder; `hint` defaults to its kind.
+fn file_item(path: String, score: i64, home: &str, hint: &str) -> Item {
+    let p = Path::new(&path);
+    let is_dir = p.is_dir();
+    let content_type = if is_dir { String::new() } else { gtk4::gio::content_type_guess(Some(&path), None).0.to_string() };
+    let parent = p.parent().map(|d| d.to_string_lossy().replacen(home, "~", 1)).unwrap_or_default();
+    Item {
+        id: format!("file:{path}"),
+        title: p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone()),
+        subtitle: parent,
+        hint: if !hint.is_empty() { hint } else if is_dir { "folder" } else { "file" }.into(),
+        glyph: if is_dir { "\u{f07b}".into() } else { "\u{f15b}".into() },
+        icon: icon_name(&content_type, is_dir),
+        image: content_type.starts_with("image/").then(|| path.clone()),
+        action: Action::Open(path.clone()),
+        score,
+        ..Default::default()
+    }
 }
 
 fn icon_name(content_type: &str, is_dir: bool) -> String {

@@ -7,6 +7,7 @@ pub mod convert;
 pub mod launches;
 pub mod quick;
 pub mod plugins;
+pub mod recent;
 pub mod settings;
 pub mod setup;
 pub mod shell;

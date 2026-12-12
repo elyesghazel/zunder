@@ -42,6 +42,7 @@ previews = true
 alt_release = true
 start_windows = true
 start_apps = 24
+clip_paste = "shift-enter"                   # "enter", "shift-enter" or "off" (Linux)
 disabled = []                                # e.g. ["Other", "System"]
 hide_windows = []                            # window classes to leave out, e.g. ["teams-for-linux"]
 ```
@@ -62,6 +63,7 @@ hide_windows = []                            # window classes to leave out, e.g.
 | `previews` | on/off | window screenshots in ALT+TAB |
 | `alt_release` | on/off | releasing Alt switches windows |
 | `tray` | on/off | tray icon while the server runs (menu bar on macOS), menu with open, settings, reload, quit |
+| `clip_paste` | text | Linux: how `clip` pastes into the previous window: `shift-enter` (default), `enter` or `off` (copy only) |
 | `start_windows` | on/off | windows on the start screen |
 | `start_apps` | number | apps on the start screen |
 | `hide_windows` | list | window classes the switcher and search never show (`hyprctl clients` shows the class) |
