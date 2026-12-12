@@ -184,6 +184,10 @@ impl Plugins {
         Plugins { list: scan() }
     }
 
+    pub fn empty() -> Self {
+        Plugins { list: Vec::new() }
+    }
+
     pub fn list(&self) -> &[Plugin] {
         &self.list
     }

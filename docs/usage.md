@@ -14,8 +14,11 @@
 | **Launch history** | `history`: everything you ever ran, searchable, never cleared |
 | **World clock** | `time in ny`, `time in 2h in tokyo`, `3pm ny in zurich` |
 | **Calculator** | `2^10/3`, `sqrt(2)*pi`, Enter copies |
+| **Quick answers** | `15% of 80`, `255 in hex`, `days until dec 24`, `today + 3 weeks`; Enter copies |
 | **Conversion** | `5 km in mi`, `30c`, `2 gb in mib`, `100 usd in chf`: units and 160 currencies |
 | **Files** | files from your home folder show up as you type; `f name` for only files, `recent` for the files you opened last, images get a preview |
+| **Browse folders** | `~/Do`, `/etc/`, `./src/` list that folder; `Tab` completes, `Enter` opens |
+| **Search keywords** | `yt lofi`, `ghs zunder`, `g rust lifetimes` open that site's search; add your own in config.toml |
 | **Emoji** | `fire` already shows 🔥; `:heart` for the whole picker |
 | **Clipboard** | `clip`: clipboard history with fuzzy search; full text or image on the right; `Ctrl+F` pins a clip |
 | **Shell** | `> cmd` runs in your terminal or in the background |
@@ -74,7 +77,12 @@ zunder --version
 | `firefox` | fuzzy search over windows, apps, commands and plugins |
 | `2^10/3`, `sqrt(2)*pi` | calculator |
 | `5 km in mi`, `30c`, `100 usd in chf` | unit and currency conversion |
+| `15% of 80`, `80 + 15%`, `20 is what % of 80` | percentages |
+| `0xff`, `0b1010`, `255 in hex`, `0xff in dec` | number bases |
+| `days until dec 24`, `today + 3 weeks`, `2027-01-15 - today` | date math |
 | `readme`, `f readme` | files |
+| `~/Do`, `/etc/`, `./src/` | the entries of that folder, `Tab` completes the selected one |
+| `yt lofi`, `ghs zunder`, `w zurich` | a web search on that site |
 | `fire`, `:heart` | emoji |
 | `time in ny`, `tokyo time` | world clock |
 | `time in 2h in london`, `in 90 min in la` | the time there, later |
@@ -90,6 +98,30 @@ zunder --version
 | `changelog` | the changelog window: every release, what changed, Update when one is out (`zunder changelog` too; the start screen points to it for a day after an update) |
 | `<plugin prefix> query` | a plugin, e.g. `kill zen` |
 | anything | web search as the last result |
+
+## Quick answers
+
+These sit next to the calculator and show up as the first result. `Enter` copies the answer.
+
+| Type | You get |
+|------|---------|
+| `15% of 80` | `12` |
+| `80 + 15%`, `80 - 15%` | `92`, `68` |
+| `20 is what % of 80` | `25%` |
+| `0xff`, `0b1010`, `0o17` | the decimal value: `255`, `10`, `15` |
+| `255 in hex`, `255 in bin`, `255 in oct` | `0xff`, `0b11111111`, `0o377` |
+| `0xff in dec` | `255` |
+| `days until dec 24`, `days since 2026-01-01` | a number of days |
+| `today + 3 weeks`, `dec 24 - 10 days`, `2027-01-31 + 1 month` | a date, like `Sat 2 Jan 2027` (the subtitle has it as `2027-01-02`) |
+| `2027-01-15 - today`, `today - dec 1` | the days between two dates |
+
+Dates use your local day. A date without a year (`dec 24`, `24 dec`) means the next one, counting
+today. You can also write `tomorrow`, `yesterday`, `2027-01-15` or `december 24 2027`. Units for
+adding and subtracting are `d`, `w`, `m`, `y` or the full words.
+
+Data sizes are in the conversion units and say which system they use. `KB`, `MB`, `GB`, `TB` are
+SI (1000 bytes per KB), `KiB`, `MiB`, `GiB`, `TiB` are IEC (1024 bytes per KiB). So
+`1.5 gb in mb` gives `1500 MB`, and `4096 mib in gb` mixes the two and says so in the subtitle.
 
 ## Switcher
 
@@ -255,6 +287,54 @@ only; on Windows and macOS there is no such list, so `recent` stays empty.
 When `fd` isn't installed, `f <name>` shows an **Install fd** result instead: Enter opens a
 terminal with the right command for your system (`pacman`, `apt`, `dnf`, `zypper`, `winget` or
 `brew`). `clip` does the same for cliphist.
+
+### Browsing folders
+
+A query that starts with `~/`, `/`, `./` or `../` lists that folder instead of searching. What
+you typed after the last `/` filters the entries (fuzzy), so `~/Do` shows `Documents/` and
+`Downloads/`. Folders come first, then files. Hidden entries only show when the filter starts
+with a dot: `~/.con` finds `.config/`.
+
+- `Tab` types the selected entry into the query. A folder gets a trailing `/`, so you can keep
+  going: `~/Do` `Tab` -> `~/Documents/`, then `Tab` again to go one level deeper.
+- `Enter` opens the file or folder with its default app.
+- `Ctrl+K` has the same actions as for any file: open the containing folder, open a terminal
+  there, copy the path.
+
+It reads one folder, never recurses, and shows up to 100 entries (the last row says when there
+are more, type more letters to narrow it down). A folder that doesn't exist or can't be read
+shows a single note. Only one folder is read per keystroke, so it stays fast in `/usr/lib` too.
+`fd` is not needed for this.
+
+## Search keywords
+
+A short word, a space, then what to look for: the first row opens that search in your browser.
+
+| Type | Opens |
+|------|-------|
+| `g rust lifetimes` | Google |
+| `ddg privacy` | DuckDuckGo |
+| `yt lofi` | YouTube |
+| `ghs zunder` | GitHub |
+| `w zurich` | Wikipedia |
+| `maps bahnhof st gallen` | OpenStreetMap |
+
+The space is required, so `gimp` or `ytdl` are searched as usual and never turn into `g` or
+`yt`. Typing just `yt ` shows a hint row. The normal results and the default web search stay
+below the keyword row.
+
+Add your own, or change a built-in one, in `config.toml` (`{q}` is replaced by the URL-encoded
+text). An empty URL turns a built-in off:
+
+```toml
+[search_keywords]
+aur = "https://aur.archlinux.org/packages?K={q}"
+yt = "https://invidious.example/search?q={q}"   # replaces the built-in
+g = ""                                          # no `g` keyword
+```
+
+A plugin with the same prefix wins over the keyword, which is why GitHub search is `ghs`: the github plugin owns `gh`.
+The `q` plugin (quicklinks) still works; keywords are the same idea without typing `q` first.
 
 ## Emoji
 

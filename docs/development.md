@@ -63,7 +63,9 @@ src/
   item.rs             Item and Action (what Enter does), spawning processes
   config.rs           config.toml, the settings table
   store.rs            favorites, keybinds (+ the generated Hyprland file), launch log
-  history.rs          launch counts for ranking
+  history.rs          launch heat (decays) and query picks for ranking
+  rank.rs             prefix and word-initial bonuses on top of the fuzzy score
+  lib.rs              the modules; main.rs is a thin CLI over them (benches/ and tests/ use it)
   style.css           launcher look
   settings.css        settings window look
   providers/          one file per kind of result
@@ -132,6 +134,23 @@ marks a placeholder that a `deferred` section with the same title replaces), `ti
 Optional trait methods: `exclusive(query)` to take over the list for a prefix, `reload()` to
 rescan when zunder opens.
 
+## Search speed
+
+`cargo bench --bench search` times `Engine::search` per keystroke over 300 apps, 50 windows and
+4000 file names, with launch history, favorites and picks. The budget is 5 ms; it runs in about
+1 ms or less (Ryzen desktop, release build):
+
+| query | before ranking changes | after (with picks) |
+|-------|-----------------------|-------|
+| `f`   | 1.02 ms | 1.02 ms |
+| `fir` | 0.62 ms | 0.60 ms |
+| `gc`  | 0.59 ms | 0.56 ms |
+| `vsc` | 0.49 ms | 0.52 ms |
+| `set` | 0.73 ms | 0.79 ms |
+| `rep` | 0.81 ms | 0.79 ms |
+
+Run it before and after touching `Engine::search`, `Ctx::score` or the providers' `search`.
+
 ## Commits
 
 Conventional Commits, subject only: `feat(time): add world clock`. One change per commit.
@@ -162,6 +181,8 @@ from the Actions tab to build the files without publishing anything.
 After the release workflow has published the files, `packaging/aur/update.sh <version>` pins
 their checksums, writes `.SRCINFO` and pushes `zunder` (builds from source) and `zunder-bin` (the
 release binary) to the AUR. It needs the AUR SSH key in `~/.ssh/aur`.
+`packaging/update-packages.sh <version>` pins the AUR, winget and Homebrew files without pushing
+anything; docs/installation.md lists how each one is published.
 
 Nothing releases on a normal push; `ci.yml` only builds and tests on all three systems.
 

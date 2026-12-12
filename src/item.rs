@@ -43,6 +43,9 @@ pub struct Item {
     #[serde(skip)]
     pub group: String,
     pub action: Action,
+    /// What Tab puts in the query instead of moving down, e.g. a folder entry's full path.
+    #[serde(skip)]
+    pub complete: Option<String>,
     /// Extra entries for the Ctrl+K menu, e.g. from a plugin's `"actions": [...]`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<MenuAction>,

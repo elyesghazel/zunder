@@ -149,15 +149,22 @@ fn read_local(m: &Mapped) -> Option<String> {
     let bytes = fs::read(&m.path).ok()?;
     let text = match m.kind {
         // favorites don't go through here: see `merge_favorites`
-        Kind::Plain | Kind::Binds | Kind::Favorites => String::from_utf8(bytes).ok()?,
-        Kind::Config => {
+        Kind::Plain | Kind::Favorites => String::from_utf8(bytes).ok()?,
+        Kind::Binds => {
+            // a shortcut on a pinned clip holds the clip's text: it stays here
             let text = String::from_utf8(bytes).ok()?;
-            match text.parse::<toml::Table>() {
-                Ok(mut table) if table.contains_key("plugins") => {
-                    table.remove("plugins");
-                    toml::to_string_pretty(&table).ok()?
-                }
-                _ => text,
+            let binds: Vec<serde_json::Value> = serde_json::from_str(&text).ok()?;
+            let (clips, shared): (Vec<_>, Vec<_>) = binds.into_iter().partition(pinned_clip_bind);
+            if clips.is_empty() { text } else { serde_json::to_string_pretty(&shared).ok()? }
+        }
+        Kind::Config => {
+            // one that doesn't parse can't be stripped of its plugin values: `plan` skips it
+            let text = String::from_utf8(bytes).ok()?;
+            let mut table = text.parse::<toml::Table>().ok()?;
+            match table.remove("plugins") {
+                Some(_) => toml::to_string_pretty(&table).ok()?,
+                // as written, comments and all
+                None => text,
             }
         }
         Kind::Plugins => {
@@ -167,6 +174,17 @@ fn read_local(m: &Mapped) -> Option<String> {
         }
     };
     (!text.trim().is_empty()).then_some(text)
+}
+
+/// config.toml is there with something in it that isn't TOML.
+fn config_broken(path: &Path) -> bool {
+    match fs::read(path) {
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(text) => !text.trim().is_empty() && text.parse::<toml::Table>().is_err(),
+            Err(_) => true,
+        },
+        Err(_) => false,
+    }
 }
 
 fn mtime(path: &Path) -> Option<SystemTime> {
@@ -187,8 +205,20 @@ fn write_local(m: &Mapped, text: &str) -> Result<(), String> {
             }
             None => text.to_owned(),
         },
+        // shortcuts on pinned clips never went up: keep them, unless the gist took their combo
+        Kind::Binds => {
+            let mut binds: Vec<serde_json::Value> = serde_json::from_str(text).map_err(|_| format!("{} in the gist isn't a list of keybinds", m.name))?;
+            let local: Vec<serde_json::Value> = fs::read_to_string(&m.path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+            let clips: Vec<serde_json::Value> = local.into_iter().filter(|b| pinned_clip_bind(b) && !binds.iter().any(|r| r.get("combo") == b.get("combo"))).collect();
+            if clips.is_empty() {
+                text.to_owned()
+            } else {
+                binds.extend(clips);
+                serde_json::to_string_pretty(&binds).map_err(|e| e.to_string())?
+            }
+        }
         // favorites arrive already merged with the local list
-        Kind::Plain | Kind::Binds | Kind::Favorites => text.to_owned(),
+        Kind::Plain | Kind::Favorites => text.to_owned(),
     };
     if let Some(dir) = m.path.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("can't create {}: {e}", dir.display()))?;
@@ -199,6 +229,11 @@ fn write_local(m: &Mapped, text: &str) -> Result<(), String> {
     let tmp = m.path.with_extension("sync-part");
     fs::write(&tmp, text).map_err(|e| format!("can't write {}: {e}", tmp.display()))?;
     fs::rename(&tmp, &m.path).map_err(|e| format!("can't write {}: {e}", m.path.display()))
+}
+
+/// A keybind (from binds.json) whose item is a pinned clip.
+fn pinned_clip_bind(bind: &serde_json::Value) -> bool {
+    bind.pointer("/item/id").and_then(|id| id.as_str()).is_some_and(|id| class(id) == Class::Local && !id.is_empty())
 }
 
 fn bak_path(path: &Path) -> PathBuf {
@@ -221,6 +256,8 @@ enum Step {
     Pull,
     /// The local version goes to the gist; `keep_remote` saves the gist's as .bak first.
     Push { keep_remote: bool },
+    /// Left alone on both sides, for the reason given.
+    Skip(&'static str),
 }
 
 /// One side of a file: the hash of its synced text and when it last changed.
@@ -302,8 +339,7 @@ fn api(token: &str, method: &str, url: &str, body: Option<&serde_json::Value>) -
     cmd.args(["-sS", "-m", "30", "-X", method, "-K", "-", "-w", "\n%{http_code}", url]);
     let body_file = match body {
         Some(json) => {
-            let path = std::env::temp_dir().join(format!("zunder-sync-{}.json", std::process::id()));
-            fs::write(&path, json.to_string()).map_err(|e| format!("can't write {}: {e}", path.display()))?;
+            let path = body_file(json.to_string().as_bytes()).map_err(|e| format!("can't write the request for GitHub: {e}"))?;
             cmd.arg("--data-binary").arg(format!("@{}", path.display()));
             Some(path)
         }
@@ -332,6 +368,29 @@ fn api(token: &str, method: &str, url: &str, body: Option<&serde_json::Value>) -
         let _ = fs::remove_file(path);
     }
     result
+}
+
+/// A new file in the temp dir with a request body for curl: a fresh name each time (the server's
+/// timer and "Sync now" can run at once), readable only by this user (it holds the synced files),
+/// and never an existing file or link someone else put there.
+fn body_file(bytes: &[u8]) -> std::io::Result<PathBuf> {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or_default();
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("zunder-sync-{}-{seq}-{nanos:08x}.json", std::process::id()));
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut f = opts.open(&path)?;
+    if let Err(e) = f.write_all(bytes) {
+        let _ = fs::remove_file(&path);
+        return Err(e);
+    }
+    Ok(path)
 }
 
 fn api_ok(token: &str, method: &str, url: &str, body: Option<&serde_json::Value>) -> Result<Vec<u8>, String> {
@@ -435,6 +494,11 @@ fn plan(root: &Path, remote: &BTreeMap<String, String>, remote_at: SystemTime, b
         .into_iter()
         .filter(|m| m.kind != Kind::Favorites)
         .map(|m| {
+            // its plugin values (tokens) can't be told apart from the rest, and a pull would
+            // replace what's being edited
+            if m.kind == Kind::Config && config_broken(&m.path) {
+                return (m, None, Step::Skip("doesn't parse, fix it to sync it"));
+            }
             let mut text = read_local(&m);
             if m.kind == Kind::Plugins
                 && let Some(r) = remote.get(&m.name)
@@ -651,6 +715,10 @@ pub fn sync(mode: Mode) -> Result<Outcome, String> {
                     state.files.insert(m.name.clone(), sha256_hex(t.as_bytes()));
                 }
             }
+            Step::Skip(why) => {
+                out.ok = false;
+                out.lines.push(format!("{} {why}", m.name));
+            }
             Step::Pull => {
                 let Some(t) = remote.get(&m.name) else { continue };
                 if m.kind == Kind::Plugins {
@@ -694,7 +762,7 @@ pub fn sync(mode: Mode) -> Result<Outcome, String> {
     if let Some(g) = &gist {
         state.gist = g.id.clone();
     }
-    crate::store::write_json(&state_path(), &state);
+    crate::store::write_json(&state_path(), &state)?;
     if mode != Mode::Push
         && let Some(pins) = remote.get("plugins.json").and_then(|t| serde_json::from_str::<BTreeMap<String, String>>(t).ok())
     {
@@ -957,6 +1025,70 @@ mod tests {
         assert!(now.contains("width = 1000") && now.contains("secret"));
         assert!(fs::read_to_string(bak_path(&m.path)).unwrap().contains("width = 900"));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A config.toml with a syntax error went up as it was, `[plugins.*]` tokens and all.
+    #[test]
+    fn broken_config_is_not_synced() {
+        let root = tmp("badconfig");
+        let m = local_for(&root, "config.toml").unwrap();
+        let broken = "width = 900\nheight =\n\n[plugins.github]\ntoken = \"secret\"\n";
+        fs::write(&m.path, broken).unwrap();
+        assert_eq!(read_local(&m), None);
+        for remote in [BTreeMap::new(), files(&[("config.toml", "width = 1000\n")])] {
+            let steps: Vec<(String, Option<String>, Step)> = plan(&root, &remote, at(1), &BTreeMap::new(), Mode::Both).into_iter().map(|(m, t, s)| (m.name, t, s)).collect();
+            assert!(matches!(steps.as_slice(), [(name, None, Step::Skip(_))] if name == "config.toml"), "{steps:?}");
+        }
+        assert_eq!(fs::read_to_string(&m.path).unwrap(), broken);
+        // an empty one still takes the gist's
+        fs::write(&m.path, "\n").unwrap();
+        let steps: Vec<Step> = plan(&root, &files(&[("config.toml", "width = 1000\n")]), at(1), &BTreeMap::new(), Mode::Both).into_iter().map(|(_, _, s)| s).collect();
+        assert_eq!(steps, [Step::Pull]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Ctrl+B works on pinned clips too, and binds.json keeps the whole item: the clip's text
+    /// went to the gist in binds-<os>.json, though pinned clips never leave favorites.json.
+    #[test]
+    fn pinned_clip_binds_stay_local() {
+        let root = tmp("clipbinds");
+        let m = local_for(&root, &binds_name()).unwrap();
+        let clip = r#"{"combo":"SUPER + P","item":{"id":"clip:00ff","title":"hunter2","action":{"copy":"hunter2"}}}"#;
+        let app = r#"{"combo":"SUPER + K","item":{"id":"app:kitty.desktop","title":"kitty","action":{"run":"kitty"}}}"#;
+        fs::write(&m.path, format!("[{clip},{app}]")).unwrap();
+        let text = read_local(&m).unwrap();
+        assert!(!text.contains("hunter2") && text.contains("kitty.desktop"), "{text}");
+        // a pull keeps the clip's shortcut, unless the gist bound its combo to something else
+        write_local(&m, &format!("[{app}]")).unwrap();
+        let now = fs::read_to_string(&m.path).unwrap();
+        assert!(now.contains("hunter2") && now.contains("kitty.desktop"), "{now}");
+        assert_eq!(read_local(&m).unwrap(), text);
+        let taken = r#"[{"combo":"SUPER + P","item":{"id":"cmd:settings","title":"Settings","action":{"run":"x"}}}]"#;
+        write_local(&m, taken).unwrap();
+        assert_eq!(fs::read_to_string(&m.path).unwrap(), taken);
+        // without clips the file goes up as it is
+        fs::write(&m.path, format!("[{app}]")).unwrap();
+        assert_eq!(read_local(&m).unwrap(), format!("[{app}]"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The body went to the same `zunder-sync-<pid>.json` for every request of a process, so a
+    /// "Sync now" during the server's own sync could send the other one's files, and it was
+    /// readable by every user on the machine.
+    #[test]
+    fn request_bodies_are_private_and_separate() {
+        let a = body_file(b"{\"a\":1}").unwrap();
+        let b = body_file(b"{\"b\":2}").unwrap();
+        assert_ne!(a, b);
+        assert_eq!(fs::read(&a).unwrap(), b"{\"a\":1}");
+        assert_eq!(fs::read(&b).unwrap(), b"{\"b\":2}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&a).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        fs::remove_file(a).unwrap();
+        fs::remove_file(b).unwrap();
     }
 
     #[test]

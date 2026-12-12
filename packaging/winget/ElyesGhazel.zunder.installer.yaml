@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+PackageIdentifier: ElyesGhazel.zunder
+PackageVersion: 0.6.0
+InstallerType: inno
+Scope: user
+MinimumOSVersion: 10.0.0.0
+InstallModes:
+  - interactive
+  - silent
+  - silentWithProgress
+InstallerSwitches:
+  Silent: /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+  SilentWithProgress: /SILENT /SUPPRESSMSGBOXES /NORESTART
+UpgradeBehavior: install
+ReleaseDate: 2026-11-24
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/elyesghazel/zunder/releases/download/v0.6.0/zunder-windows-setup.exe
+    InstallerSha256: FA40DD2EDA37D3C3C03F1113BDAD5C6488A9BECE779DECBDBC336A86DFA99E3B
+    ProductCode: '{6E1D5C3A-8F2B-4C7E-9A51-2D4B7F0E3C91}_is1'
+ManifestType: installer
+ManifestVersion: 1.6.0

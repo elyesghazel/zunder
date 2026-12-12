@@ -75,6 +75,11 @@ impl Apps {
         Apps { apps: scan_all() }
     }
 
+    /// A fixed app list instead of the installed apps (tests and benchmarks).
+    pub fn with_apps(apps: Vec<App>) -> Self {
+        Apps { apps }
+    }
+
     fn item(&self, app: &App, score: i64) -> Item {
         Item { score, ..item(app) }
     }
@@ -117,22 +122,23 @@ impl Provider for Apps {
                 return Vec::new();
             }
             // launched apps first, then the most "default-looking" apps so it's never empty
-            let mut start: Vec<(i64, &App)> = self
+            let mut start: Vec<(i64, i64, &App)> = self
                 .apps
                 .iter()
                 .map(|a| {
-                    let launches = i64::from(cx.history.count(&format!("app:{}", a.id)));
-                    (launches * 1000 + suggestion_weight(a), a)
+                    // heat in hundredths: recent launches outrank every suggestion, faded ones don't
+                    let heat = (cx.history.heat(&format!("app:{}", a.id)) * 100.0) as i64;
+                    (heat * 10 + suggestion_weight(a), heat, a)
                 })
-                .filter(|(score, _)| *score > 0)
+                .filter(|(score, ..)| *score > 0)
                 .collect();
             start.sort_by_key(|x| std::cmp::Reverse(x.0));
             return start
                 .into_iter()
                 .take(crate::config::get().start_apps)
-                .map(|(score, a)| {
+                .map(|(score, heat, a)| {
                     let mut item = self.item(a, score);
-                    item.hint = if score >= 1000 { "recent".into() } else { "suggested".into() };
+                    item.hint = if heat > 0 { "recent".into() } else { "suggested".into() };
                     item
                 })
                 .collect();

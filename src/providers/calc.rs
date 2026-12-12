@@ -35,7 +35,7 @@ impl Provider for Calc {
     }
 }
 
-fn format_number(v: f64) -> String {
+pub(crate) fn format_number(v: f64) -> String {
     if v.fract() == 0.0 && v.abs() < 1e15 {
         format!("{}", v as i64)
     } else {
@@ -58,6 +58,7 @@ mod tests {
         assert_eq!(eval("(4+4)*12%5").as_deref(), Some("1"));
         assert_eq!(eval("sqrt(2)*10").as_deref(), Some("14.1421356237"));
         assert!(eval("floor(pi)+ceil(e)+abs(-1)+ln(1)+exp(0)").is_some());
+        assert_eq!(eval("2^10/3").as_deref(), Some("341.3333333333"));
         assert!(eval("sin(0)+cos(0)+tan(0)").is_some());
     }
 }

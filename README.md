@@ -72,7 +72,10 @@ More ways to install, and what works on which system: [docs/installation.md](doc
 |------|---------|
 | `firefox` | windows, apps, files and commands, fuzzy matched |
 | `2^10/3` · `100 usd in chf` · `30c` | calculator, currency and unit conversion |
+| `15% of 80` · `255 in hex` · `days until dec 24` | percentages, number bases, date math |
 | `3pm ny in zurich` | time zones |
+| `yt lofi` · `ghs zunder` · `w zurich` | search a site directly, add your own keywords |
+| `~/Do` · `/etc/` · `./src/` | browse folders; `Tab` completes, `Enter` opens |
 | `clip` | clipboard history; `Ctrl+F` pins an entry for good |
 | `> htop` | a shell command |
 | `theme` | 13 color schemes, applied live |

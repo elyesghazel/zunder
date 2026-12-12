@@ -1,7 +1,7 @@
 # Maintainer: Elyes Ghazel <elyes@elyesghazel.ch>
 pkgname=zunder-bin
 _pkgname=zunder
-pkgver=0.2.7
+pkgver=0.6.0
 pkgrel=1
 pkgdesc='Terminal-styled launcher and ALT+TAB window switcher for Hyprland (prebuilt)'
 arch=('x86_64')
@@ -17,8 +17,8 @@ optdepends=(
 )
 provides=('zunder')
 conflicts=('zunder')
-source=("$_pkgname-$pkgver.tar.gz::$url/releases/download/v$pkgver/$_pkgname-$pkgver-x86_64-linux.tar.gz")
-sha256sums=('4aaa27d5235e26874629d055431a6abb2b8266e882c4bbf5b7acfb887abfc336')
+source=("$_pkgname-$pkgver.tar.gz::$url/releases/download/v$pkgver/$_pkgname-$pkgver-${CARCH}-linux.tar.gz")
+sha256sums=('6aee22d913eab8cb17c10b7b80e8affdbc4f41553b70db328f6aaef57960b32c')
 
 package() {
   cd "$_pkgname-$pkgver"

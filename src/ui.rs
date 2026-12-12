@@ -543,6 +543,7 @@ impl Ui {
                 gdk::Key::f if ctrl => ui.toggle_favorite(),
                 gdk::Key::b if ctrl => ui.start_recording(),
                 gdk::Key::comma | gdk::Key::period if ctrl => ui.open_settings(None),
+                gdk::Key::Tab if ui.complete_selected() => {}
                 gdk::Key::Down | gdk::Key::Tab => ui.step(1),
                 gdk::Key::Up | gdk::Key::ISO_Left_Tab => ui.step(-1),
                 gdk::Key::j | gdk::Key::n if ctrl => ui.step(1),
@@ -1215,6 +1216,7 @@ impl Ui {
         if item.action.keeps_open() {
             return;
         }
+        let query = self.entry.text();
         let paste = {
             let s = self.state.borrow();
             let mode = config::get().clip_paste.clone();
@@ -1222,7 +1224,14 @@ impl Ui {
             wanted.then(|| s.prev_window.clone()).flatten().filter(|_| crate::platform::CAN_PASTE && s.menu.is_none())
         };
         self.hide();
-        self.state.borrow_mut().engine.history.bump(&item.id);
+        {
+            let mut st = self.state.borrow_mut();
+            st.engine.history.bump(&item.id);
+            // clipboard entries can hold anything: their queries are not worth keeping
+            if !item.id.starts_with("clip") {
+                st.engine.picks.record(&query, &item.id);
+            }
+        }
         store::log_launch(&item);
         // run after the surface is gone so focus lands where the action puts it
         glib::idle_add_local_once(move || {
@@ -1516,6 +1525,18 @@ impl Ui {
         let ui = self.clone();
         self.hide();
         crate::changelog_window::open(&app, Rc::new(move |query: &str| ui.command(&format!("show {query}"))));
+    }
+
+    /// Tab on a folder entry or file path: type it into the query. False when the row has nothing
+    /// to complete (or the Ctrl+K menu is open), so Tab moves down as usual.
+    fn complete_selected(&self) -> bool {
+        if self.state.borrow().menu.is_some() {
+            return false;
+        }
+        let Some(text) = self.selected_item().and_then(|i| i.complete) else { return false };
+        self.entry.set_text(&text);
+        self.entry.set_position(-1);
+        true
     }
 
     fn selected_item(&self) -> Option<Item> {

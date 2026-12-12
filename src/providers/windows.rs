@@ -44,12 +44,21 @@ pub fn list() -> Vec<Client> {
     clients
 }
 
+/// Added to an open window's match, more than the history boost an app can get (150), so a window
+/// of an app leads that app's launcher entry.
+const OPEN_WINDOW_EDGE: i64 = 160;
+
 pub struct Windows {
     /// lowercase window class → (icon, app name), from the desktop files
     icons: HashMap<String, (String, String)>,
 }
 
 impl Windows {
+    /// No desktop files read: icons fall back to the window class (tests and benchmarks).
+    pub fn bare() -> Self {
+        Windows { icons: HashMap::new() }
+    }
+
     pub fn load() -> Self {
         let mut w = Windows { icons: HashMap::new() };
         w.reload();
@@ -101,13 +110,17 @@ impl Provider for Windows {
             .iter()
             .enumerate()
             .filter_map(|(rank, c)| {
+                let (icon, app) = self.app_for(&c.class);
                 let score = if cx.query.is_empty() {
                     1000 - rank as i64
                 } else {
-                    cx.score(&format!("{} {}", c.title, c.class))? + 20
+                    // the window matches as well as its app would (same weighting as the Apps
+                    // section) and then some: what is already open beats launching another one
+                    let by_title = cx.score(&format!("{} {}", c.title, c.class));
+                    let by_app = cx.score(&app).map(|s| s * 2);
+                    by_title.into_iter().chain(by_app).max()? + OPEN_WINDOW_EDGE
                 };
                 let ws = c.workspace.name.trim_start_matches("special:");
-                let (icon, app) = self.app_for(&c.class);
                 Some(Item {
                     title: if c.title.is_empty() { c.class.clone() } else { c.title.clone() },
                     subtitle: c.class.clone(),
