@@ -276,6 +276,11 @@ mod tests {
         dir
     }
 
+    /// A listing of `dir` with a typed prefix of `T/`, whatever the system's paths look like.
+    fn tp(dir: &Path, filter: &str) -> TypedPath {
+        TypedPath { typed: "T/".into(), dir: dir.to_owned(), filter: filter.into() }
+    }
+
     fn titles(items: &[Item]) -> Vec<&str> {
         items.iter().map(|i| i.title.as_str()).collect()
     }
@@ -303,12 +308,11 @@ mod tests {
     #[test]
     fn dirs_first_hidden_off() {
         let dir = scratch("list");
-        let typed = format!("{}/", dir.display());
-        let items = browse(&sp(&typed).unwrap(), contains);
+        let items = browse(&tp(&dir, ""), contains);
         assert_eq!(titles(&items), ["bin/", "Docs/", "a.txt", "B.md"]);
-        assert_eq!(items[0].complete.as_deref(), Some(format!("{typed}bin/").as_str()));
-        assert_eq!(items[2].complete.as_deref(), Some(format!("{typed}a.txt").as_str()));
-        assert_eq!(items[0].action, Action::Open(format!("{typed}bin")));
+        assert_eq!(items[0].complete.as_deref(), Some("T/bin/"));
+        assert_eq!(items[2].complete.as_deref(), Some("T/a.txt"));
+        assert_eq!(items[0].action, Action::Open(dir.join("bin").to_string_lossy().into_owned()));
         // the engine keeps this order: scores strictly fall
         assert!(items.windows(2).all(|w| w[0].score > w[1].score));
         fs::remove_dir_all(dir).unwrap();
@@ -317,16 +321,15 @@ mod tests {
     #[test]
     fn filter_and_dot() {
         let dir = scratch("filter");
-        let typed = format!("{}/", dir.display());
-        assert_eq!(titles(&browse(&sp(&format!("{typed}do")).unwrap(), contains)), ["Docs/"]);
-        assert_eq!(titles(&browse(&sp(&format!("{typed}.c")).unwrap(), contains)), [".config/"]);
-        assert_eq!(titles(&browse(&sp(&format!("{typed}zzz")).unwrap(), contains)), ["nothing called “zzz”"]);
+        assert_eq!(titles(&browse(&tp(&dir, "do"), contains)), ["Docs/"]);
+        assert_eq!(titles(&browse(&tp(&dir, ".c"), contains)), [".config/"]);
+        assert_eq!(titles(&browse(&tp(&dir, "zzz"), contains)), ["nothing called “zzz”"]);
         fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn missing_folder_is_a_note() {
-        let items = browse(&sp("/definitely/not/here/x").unwrap(), contains);
+        let items = browse(&tp(Path::new("/definitely/not/here"), "x"), contains);
         assert_eq!(titles(&items), ["no such folder"]);
         assert_eq!(items[0].action, Action::None);
     }
@@ -337,7 +340,7 @@ mod tests {
         for i in 0..BROWSE_SHOWN + 20 {
             fs::write(dir.join(format!("f{i:03}")), "").unwrap();
         }
-        let items = browse(&sp(&format!("{}/f", dir.display())).unwrap(), contains);
+        let items = browse(&tp(&dir, "f"), contains);
         assert_eq!(items.len(), BROWSE_SHOWN);
         assert!(items.last().unwrap().subtitle.contains("of 120"));
         fs::remove_dir_all(dir).unwrap();
