@@ -5,6 +5,7 @@ pub mod files;
 pub mod clipboard;
 pub mod convert;
 pub mod launches;
+pub mod quick;
 pub mod plugins;
 pub mod settings;
 pub mod setup;
@@ -27,6 +28,7 @@ pub fn all() -> Vec<Box<dyn Provider>> {
         Box::new(setup::Setup),
         Box::new(update::Update),
         Box::new(calc::Calc),
+        Box::new(quick::Quick),
         Box::new(time::Time),
         Box::new(convert::Convert),
         Box::new(windows::Windows::load()),
