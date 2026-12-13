@@ -43,6 +43,7 @@
 | `Ctrl+F` | add to or remove from favorites |
 | `Ctrl+B` | give the selected result a global shortcut |
 | `Ctrl+,` | open the settings window (`Ctrl+.` works too) |
+| `Alt+↓` `Alt+↑` | show only the next or previous result type in the side rail (Windows, Apps, Files…), back to All at the end |
 | `Esc` or click outside | close |
 
 Once you type something after ALT+TAB, releasing Alt no longer switches, so you can search
@@ -381,7 +382,7 @@ Shift+Enter puts the entry on the clipboard, closes zunder, goes back to the win
 before zunder opened and presses Ctrl+V there. In terminals (kitty, foot, alacritty, wezterm,
 ghostty, konsole, gnome-terminal) it presses Ctrl+Shift+V instead. This uses `hyprctl dispatch
 sendshortcut`, which works with the classic and the Lua Hyprland config; if that fails and `wtype` is
-installed, zunder falls back to it. The footer shows which key does what.
+installed, zunder falls back to it. The action bar at the bottom shows which key does what.
 
 The `clip_paste` setting picks the key: `shift-enter` (default), `enter` (plain Enter pastes,
 Shift+Enter only copies) or `off` (copy only). It also works on pinned clips. On Windows and macOS

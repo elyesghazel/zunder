@@ -10,7 +10,7 @@ straight on a page. Changes are saved right away and most apply immediately.
 | General | terminal, web search engine, update check, tray icon, currency |
 | Switcher | release Alt to switch, window previews |
 | Start screen | show windows, number of apps |
-| Appearance | icons, font, font size, theme, accent, backdrop dim, width, height |
+| Appearance | icons, side rail, font, font size, theme, accent, backdrop dim, width, height |
 | Providers | turn sections like Other, System or Clipboard on and off |
 | Favorites | everything you pinned, with remove buttons |
 | Shortcuts | every global shortcut, with remove buttons |
@@ -38,6 +38,7 @@ height = 460                                 # result list height
 dim = 0.35                                   # backdrop, 0 = clear, 1 = black
 accent = ""                                  # e.g. "#f9e2af", empty = theme accent
 icons = true
+rail = true                                  # left rail with result types and modes
 previews = true
 alt_release = true
 start_windows = true
@@ -60,6 +61,7 @@ hide_windows = []                            # window classes to leave out, e.g.
 | `dim` | number | darkness of the backdrop (not on Windows: there is no full-screen backdrop) |
 | `accent` | text | overrides the theme's accent color |
 | `icons` | on/off | app icons from your icon theme instead of glyphs |
+| `rail` | on/off | the launcher's left rail: the result types with counts (click one, or Alt+Up/Down, to show only it) and the modes (`clip`, `f`, `:` …); off gives a single list |
 | `previews` | on/off | window screenshots in ALT+TAB |
 | `alt_release` | on/off | releasing Alt switches windows |
 | `tray` | on/off | tray icon while the server runs (menu bar on macOS), menu with open, settings, reload, quit |
