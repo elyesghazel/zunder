@@ -13,8 +13,8 @@
   background: @bg;
   color: @fg;
   border: 1px solid @ghost;
-  border-radius: 10px;
-  padding: 16px 0 10px;
+  border-radius: 12px;
+  padding: 0;
   /* "…NF" is the same font's name on Windows */
   font-family: "JetBrainsMono Nerd Font", "JetBrainsMono NF", monospace;
   font-size: 11pt;
@@ -24,18 +24,35 @@
 .panel separator {
   background: @ghost;
   min-height: 1px;
+  min-width: 1px;
+}
+
+/* names in a sans, everything machine-ish (paths, keys, counts) stays in the panel font */
+.name, .rail-name, .bar-name, .act-verb, .preview-title {
+  font-family: "Inter", "Geist", "Cantarell", "Noto Sans", "Segoe UI", "SF Pro Text", sans-serif;
+}
+
+/* a key as a small cap: esc, ↵, ^K */
+.keycap {
+  color: @muted;
+  background: @hover;
+  border: 1px solid @ghost;
+  border-radius: 4px;
+  padding: 0 5px;
+  font-size: 0.78em;
 }
 
 /* ── prompt ───────────────────────────── */
-.prompt { padding: 0 24px 14px; }
+.prompt { padding: 14px 20px; }
+.prompt .keycap { margin-left: 12px; }
 .caret  { color: @accent; font-weight: bold; margin-right: 12px; }
-.status { color: @faint; margin-left: 12px; }
+.status { color: @faint; margin-left: 12px; font-size: 0.88em; }
 /* which provider took over: calc, convert, time, clip */
 .chip {
   color: @accent;
-  border: 1px solid alpha(@accent, 0.45);
-  border-radius: 2px;
-  padding: 1px 7px;
+  background: alpha(@accent, 0.14);
+  border-radius: 6px;
+  padding: 1px 8px;
   margin-left: 12px;
   font-size: 0.85em;
 }
@@ -54,9 +71,23 @@ entry.query:focus-within {
 entry.query > text > placeholder { color: @faint; }
 entry.query > text > selection   { background: @sel; color: @fg; }
 
+/* ── rail: result types and modes ─────── */
+scrolledwindow.rail-scroll { border-right: 1px solid @ghost; }
+.rail { padding: 10px 8px; }
+.rail-item {
+  padding: 5px 10px;
+  border-radius: 7px;
+  color: @muted;
+}
+.rail-item:hover { background: @hover; }
+.rail-item.on    { background: @sel; color: @fg; }
+.rail-item.on .rail-name { font-weight: 600; }
+.rail-count, .rail-key { color: @faint; font-size: 0.82em; margin-left: 8px; }
+.rail-label { color: @faint; font-size: 0.8em; padding: 16px 10px 5px; }
+
 /* ── results ──────────────────────────── */
 scrolledwindow { background: none; }
-list.results   { background: none; padding: 4px 0 10px; }
+list.results   { background: none; padding: 2px 0 10px; }
 
 list.results > row {
   background: none;
@@ -68,51 +99,56 @@ list.results > row {
 list.results > row:hover               { background: @hover; }
 list.results > row:selected            { background: @sel; }
 
-.heading       { padding: 12px 24px 4px; }
-.heading-title { color: @accent; font-weight: bold; margin-right: 10px; }
-.heading-busy { color: @accent; opacity: 0.6; margin: 0 10px 0 -6px; }
-.heading separator { background: @ghost; }
+/* section labels: quiet, lowercase, with their size */
+.heading       { padding: 12px 22px 4px; font-size: 0.85em; }
+.heading-title { color: @muted; }
+.heading-count { color: @faint; margin-left: 8px; }
+.heading-busy  { color: @accent; opacity: 0.6; margin-left: 8px; }
 
-.item   { padding: 3px 24px 3px 22px; }
-.marker { color: @ghost; margin-right: 8px; }
+.item   { min-height: 32px; padding: 0 18px 0 14px; }
+.marker { color: transparent; margin-right: 6px; }
 .glyph  { color: @faint; margin-right: 10px; }
-.title  { color: @fg; margin-right: 14px; }
-.sub    { color: @faint; }
-.hint   { color: @faint; margin-left: 14px; }
-.empty  { color: @muted; padding: 14px 24px; }
+.title  { color: @fg; margin-right: 12px; }
+.sub    { color: @faint; font-size: 0.88em; }
+.hint   { color: @faint; margin-left: 14px; font-size: 0.85em; }
+.empty  { color: @muted; padding: 14px 22px; }
+
+/* the selection: the bar on the left is the one accent of the row */
+row:selected .marker { color: @accent; }
+row:selected .glyph  { color: @muted; }
+row:selected .title  { font-weight: 600; }
+row:selected .sub,
+row:selected .hint   { color: @muted; }
 
 /* ── clipboard history rows ───────────── */
-.heading.compact .heading-title { color: @muted; font-weight: normal; margin-right: 0; }
-.heading-count { color: @faint; margin-left: 8px; }
-.num  { color: @ghost; min-width: 14px; margin-right: 10px; font-size: 0.85em; }
+.num  { color: @faint; min-width: 14px; margin-right: 10px; font-size: 0.85em; }
 .pin  { color: @ghost; margin-right: 10px; font-size: 0.8em; }
 .pin.on { color: @accent; }
-row:selected .num { color: @faint; }
 list.results.clip > row:selected .title { font-weight: normal; }
 
 /* ── quick answer card (math, conversions, time) ── */
-.answer       { padding: 14px 24px 16px; border-left: 2px solid transparent; }
+.answer       { padding: 14px 22px 16px; border-left: 2px solid transparent; }
 .answer-value { color: @fg; font-size: 2em; font-weight: bold; }
-.answer-meta  { color: @faint; margin-top: 8px; }
-.answer-hint  { color: @faint; margin-top: 4px; font-size: 0.9em; }
+.answer-meta  { color: @faint; margin-top: 8px; font-size: 0.9em; }
+.answer-hint  { color: @faint; margin-top: 4px; font-size: 0.85em; }
 row:selected .answer      { border-left-color: @accent; }
 row:selected .answer-hint { color: @muted; }
 
-row:selected .marker { color: @accent; }
-row:selected .glyph  { color: @accent; }
-row:selected .title  { font-weight: bold; }
-row:selected .hint   { color: @muted; }
-
-/* ── footer ───────────────────────────── */
-.footer { padding: 10px 24px 0; }
-.key    { color: @muted; margin-right: 6px; }
-.desc   { color: @faint; margin-right: 18px; }
+/* ── action bar: what Enter does, then the other keys ── */
+.bar          { padding: 8px 12px 8px 20px; }
+.bar-name     { color: @muted; font-size: 0.95em; margin-right: 10px; }
+.bar-kind     { color: @faint; font-size: 0.8em; }
+.act          { padding: 3px 10px; color: @muted; }
+.act-verb     { font-size: 0.95em; margin-right: 8px; }
+.act.primary  { color: @fg; }
+.act.primary .act-verb { font-weight: 600; }
+.bar-sep      { margin: 5px 6px; }
 
 /* ── window preview (ALT+TAB) ─────────── */
 .preview       { border-left: 1px solid @ghost; padding: 14px 18px 14px; }
 .preview picture { border-radius: 6px; }
-.preview-title { color: @fg; font-weight: bold; margin-top: 12px; }
-.preview-meta  { color: @faint; margin-top: 2px; }
+.preview-title { color: @fg; font-weight: 600; margin-top: 12px; }
+.preview-meta  { color: @faint; margin-top: 3px; font-size: 0.85em; }
 
 .icon { margin-right: 10px; }
 

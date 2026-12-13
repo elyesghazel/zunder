@@ -29,6 +29,8 @@ pub struct Config {
     pub accent: String,
     /// Colored app icons instead of glyphs.
     pub icons: bool,
+    /// The launcher's left rail: result types with counts (click to filter) and the modes.
+    pub rail: bool,
     /// Window screenshots in the ALT+TAB grid (app icons otherwise).
     pub previews: bool,
     /// Releasing Alt switches to the selected window.
@@ -77,6 +79,7 @@ impl Default for Config {
             theme: crate::theme::DEFAULT.into(),
             accent: String::new(),
             icons: true,
+            rail: true,
             previews: true,
             alt_release: true,
             start_windows: true,
@@ -165,6 +168,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting { key: "start_windows", group: "Start screen", title: "Show open windows", help: "list open windows when the query is empty" },
     Setting { key: "start_apps", group: "Start screen", title: "Apps shown", help: "recent and suggested apps when the query is empty" },
     Setting { key: "icons", group: "Appearance", title: "App icons", help: "colored icons instead of glyphs" },
+    Setting { key: "rail", group: "Appearance", title: "Side rail", help: "result types with counts and the modes on the left of the launcher" },
     Setting { key: "font", group: "Appearance", title: "Font", help: "any installed font, Nerd Fonts show the glyphs" },
     Setting { key: "font_size", group: "Appearance", title: "Font size", help: "in pt" },
     Setting { key: "theme", group: "Appearance", title: "Theme", help: "color scheme, built-in or ~/.config/zunder/themes/*.css" },
@@ -286,6 +290,9 @@ mod tests {
         assert_eq!(c.width, 900);
         assert!(c.set("width", Some("wide")).is_err());
         assert_eq!(c.value("previews").as_deref(), Some("on"));
+        assert_eq!(c.value("rail").as_deref(), Some("on"));
+        c.set("rail", None).unwrap();
+        assert!(!c.rail);
         c.toggle_provider("Other");
         assert!(!c.enabled("other"));
         c.disabled = vec!["Web".into()];

@@ -27,6 +27,18 @@ const PREVIEW_WIDTH: i32 = 420;
 /// The switcher's window screenshots get a wider column than launcher image previews.
 const SWITCH_PREVIEW_WIDTH: i32 = 760;
 const ICON_SIZE: i32 = 20;
+/// The launcher's left rail; it comes out of the configured width.
+const RAIL_WIDTH: i32 = 168;
+/// The rail's mode shortcuts: name, what it shows as its key, what a click types, provider title.
+const MODES: [(&str, &str, &str, &str); 7] = [
+    ("Clipboard", "clip", "clip ", "Clipboard"),
+    ("Files", "f", "f ", "Files"),
+    ("Emoji", ":", ":", "Emoji"),
+    ("History", "history", "history ", "History"),
+    ("Shell", ">", ">", "Shell"),
+    ("Themes", "theme", "theme ", "Themes"),
+    ("Settings", "settings", "settings ", "Settings"),
+];
 /// ALT+TAB thumbnail size; the screenshot is fitted inside.
 const TILE_WIDTH: i32 = 280;
 const TILE_HEIGHT: i32 = 175;
@@ -68,6 +80,18 @@ struct State {
     menu: Option<Menu>,
     /// The window that was active when zunder opened: where `clip` pastes to (address, class).
     prev_window: Option<(String, String)>,
+    /// The section the rail narrows the results to; `None` shows all of them.
+    filter: Option<String>,
+    /// The filter the rows on screen were built with.
+    shown_filter: Option<String>,
+    /// What the rail's type rows are, in order: `None` is "All", then section titles.
+    rail_entries: Vec<Option<String>>,
+    /// What the rail last showed, so an unchanged rail isn't rebuilt on every keystroke.
+    rail_key: String,
+    /// One per item: the title of the section it came from, for the action bar.
+    kinds: Vec<String>,
+    /// What the action bar last showed.
+    bar_key: String,
 }
 
 /// What Ctrl+K opened, and what to go back to.
@@ -102,7 +126,11 @@ struct Ui {
     status: gtk::Label,
     /// Which provider took over the prompt: `calc`, `time`, `clip` …; hidden otherwise.
     chip: gtk::Label,
-    footer: gtk::Box,
+    /// Result types with counts and the mode shortcuts, left of the list (`rail` setting).
+    rail: gtk::ScrolledWindow,
+    rail_types: gtk::Box,
+    rail_modes: gtk::Box,
+    bar: ActionBar,
     preview: Preview,
     switcher: gtk::Box,
     /// The grid, or one titled grid per workspace in the overview.
@@ -143,6 +171,13 @@ fn run_job(seq: u64, title: String, job: Job, tx: async_channel::Sender<Batch>, 
     let items = job(&sink);
     let first = !sent.load(Ordering::Relaxed);
     let _ = tx.send_blocking(Batch { seq, title, items, first, done: true });
+}
+
+/// The bottom line: the selected result, what Enter does with it and the other keys.
+struct ActionBar {
+    name: gtk::Label,
+    kind: gtk::Label,
+    actions: gtk::Box,
 }
 
 /// Right-hand pane in ALT+TAB mode: a screenshot of the selected window.
@@ -281,25 +316,51 @@ fn load_css() {
     }
 }
 
-const KEYS: [(&str, &str); 6] =
-    [("↵", "open"), ("^K", "actions"), ("^F", "favorite"), ("^B", "keybind"), ("^,", "settings"), ("esc", "close")];
-
-fn fill_footer(footer: &gtk::Box, keys: &[(String, &str)]) {
-    clear(footer);
-    for (key, desc) in keys {
-        footer.append(&label(key, "key"));
-        footer.append(&label(desc, "desc"));
+/// The action bar's keys for `item`: what Enter does first, then the other keys worth knowing.
+/// `paste` is the `clip_paste` setting where pasting works, `None` where clips are only copied.
+fn bar_actions(item: &Item, paste: Option<&str>, menu: bool) -> Vec<(&'static str, &'static str)> {
+    use crate::item::{Action, WindowOp};
+    let mut keys = Vec::new();
+    let clip = crate::providers::clipboard::is_clip(item) && !menu;
+    if clip {
+        keys.extend(match paste {
+            Some("enter") => [("Paste", "↵"), ("Copy", "⇧↵")].as_slice(),
+            Some("shift-enter") => &[("Copy", "↵"), ("Paste", "⇧↵")],
+            _ => &[("Copy", "↵")],
+        });
+    } else {
+        let verb = match &item.action {
+            Action::Focus(_) => "Switch to window",
+            Action::Window { op, .. } => match op {
+                WindowOp::Close => "Close window",
+                WindowOp::Fullscreen => "Fullscreen",
+                WindowOp::Minimize => "Minimize",
+                WindowOp::Pull => "Bring here",
+                WindowOp::Move(_) => "Move window",
+            },
+            Action::Run(_) if item.id.starts_with("app:") => "Open",
+            Action::Run(_) => "Run",
+            Action::Term(_) => "Run in terminal",
+            Action::Copy(_) | Action::CopyImage(_) => "Copy",
+            Action::Open(_) | Action::Fill(_) => "Open",
+            Action::Set { value: None, .. } => "Toggle",
+            Action::Set { .. } => "Set",
+            Action::None => "",
+        };
+        if !verb.is_empty() {
+            keys.push((verb, "↵"));
+        }
+        if matches!(item.action, Action::Focus(_)) && !menu {
+            keys.push(("Bring here", "^↵"));
+        }
     }
-}
-
-/// The footer under `clip`: how Enter and Shift+Enter behave with the `clip_paste` setting.
-fn clip_keys() -> Vec<(String, &'static str)> {
-    let mut keys: Vec<(String, &str)> = match (crate::platform::CAN_PASTE, config::get().clip_paste.as_str()) {
-        (true, "enter") => vec![("↵".into(), "paste"), ("⇧↵".into(), "copy")],
-        (true, "shift-enter") => vec![("↵".into(), "copy"), ("⇧↵".into(), "paste")],
-        _ => vec![("↵".into(), "copy")],
-    };
-    keys.extend([("^F".to_owned(), "pin"), ("^K".to_owned(), "actions"), ("alt 1-9".to_owned(), "jump"), ("esc".to_owned(), "close")]);
+    if item.complete.is_some() && !menu {
+        keys.push(("Complete", "⇥"));
+    }
+    if clip {
+        keys.push(("Pin", "^F"));
+    }
+    keys.push(if menu { ("Back", "esc") } else { ("Actions", "^K") });
     keys
 }
 
@@ -344,6 +405,9 @@ impl Ui {
         prompt.append(&entry);
         prompt.append(&chip);
         prompt.append(&status);
+        let esc = label("esc", "keycap");
+        esc.set_valign(gtk::Align::Center);
+        prompt.append(&esc);
 
         let list = gtk::ListBox::new();
         list.add_css_class("results");
@@ -353,13 +417,34 @@ impl Ui {
             .child(&list)
             .build();
 
-        let footer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        footer.add_css_class("footer");
-        fill_footer(&footer, &KEYS.map(|(k, d)| (k.to_owned(), d)));
+        let bar = ActionBar::new();
+
+        let rail_types = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let rail_modes = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        for (name, key, _, _) in MODES {
+            rail_modes.append(&rail_row(name, key, "rail-key", false));
+        }
+        let rail_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        rail_box.add_css_class("rail");
+        rail_box.append(&rail_types);
+        rail_box.append(&label("modes", "rail-label"));
+        rail_box.append(&rail_modes);
+        let rail = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .child(&rail_box)
+            .build();
+        rail.add_css_class("rail-scroll");
+        rail.set_size_request(RAIL_WIDTH, -1);
+        rail.set_hexpand(false);
+        rail.set_visible(false);
+        // clicks filter, but focus stays in the prompt
+        rail.set_can_focus(false);
+        rail.set_focusable(false);
 
         let preview = Preview::new();
         let body = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         scroll.set_hexpand(true);
+        body.append(&rail);
         body.append(&scroll);
         body.append(&preview.pane);
 
@@ -367,7 +452,7 @@ impl Ui {
         panel.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         panel.append(&body);
         panel.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        panel.append(&footer);
+        panel.append(&bar.root());
         let groups = gtk::Box::new(gtk::Orientation::Vertical, 0);
         groups.add_css_class("groups");
         let groups_scroll = gtk::ScrolledWindow::builder()
@@ -404,7 +489,10 @@ impl Ui {
             scroll,
             status,
             chip,
-            footer: footer.clone(),
+            rail,
+            rail_types,
+            rail_modes,
+            bar,
             preview,
             switcher,
             groups,
@@ -428,6 +516,12 @@ impl Ui {
                 tiles: Vec::new(),
                 menu: None,
                 prev_window: None,
+                filter: None,
+                shown_filter: None,
+                rail_entries: Vec::new(),
+                rail_key: String::new(),
+                kinds: Vec::new(),
+                bar_key: String::new(),
             }),
             plugin_tx,
             live: Arc::new(AtomicU64::new(0)),
@@ -500,6 +594,32 @@ impl Ui {
             }
         });
 
+        // the rail: a click on a type shows only it, a click on a mode types its prefix. Nothing in
+        // it takes focus, typing keeps going to the prompt
+        let click = gtk::GestureClick::new();
+        let ui = self.clone();
+        click.connect_released(move |_, _, x, y| {
+            if let Some(i) = child_at(&ui.rail_types, x, y) {
+                let filter = ui.state.borrow().rail_entries.get(i).cloned();
+                if let Some(filter) = filter {
+                    ui.set_filter(filter);
+                }
+            }
+            ui.entry.grab_focus_without_selecting();
+        });
+        self.rail_types.add_controller(click);
+        let click = gtk::GestureClick::new();
+        let ui = self.clone();
+        click.connect_released(move |_, _, x, y| {
+            if let Some((_, _, fill, _)) = child_at(&ui.rail_modes, x, y).and_then(|i| MODES.get(i)) {
+                ui.close_menu();
+                ui.entry.set_text(fill);
+                ui.entry.set_position(-1);
+            }
+            ui.entry.grab_focus_without_selecting();
+        });
+        self.rail_modes.add_controller(click);
+
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let ui = self.clone();
@@ -537,6 +657,15 @@ impl Ui {
                     ui.leave_strip(&c.to_string());
                     return glib::Propagation::Stop;
                 }
+            }
+            // Alt+Down / Alt+Up: the next or previous type in the rail
+            if mods.contains(gdk::ModifierType::ALT_MASK)
+                && matches!(key, gdk::Key::Down | gdk::Key::Up)
+                && ui.rail.is_visible()
+                && ui.state.borrow().menu.is_none()
+            {
+                ui.step_filter(if key == gdk::Key::Down { 1 } else { -1 });
+                return glib::Propagation::Stop;
             }
             // the clipboard's numbered rows: Alt+1…9 pastes one straight away
             if mods.contains(gdk::ModifierType::ALT_MASK)
@@ -719,6 +848,7 @@ impl Ui {
             s.strip = switch;
             s.had_focus = false;
             s.menu = None;
+            s.filter = None;
             s.windows = windows::list();
             // the window that was active before: the one `clip` pastes into
             s.prev_window = (!switch)
@@ -829,8 +959,16 @@ impl Ui {
 
     /// Show `sections`. `keep` holds the selection and scroll (late results merging in).
     fn render(&self, sections: Vec<Section>, keep: bool) {
+        // the rail's filter, while its section is there; the Ctrl+K menu is never filtered
+        let filter = {
+            let mut s = self.state.borrow_mut();
+            if s.menu.is_none() && s.filter.as_ref().is_some_and(|f| !sections.iter().any(|x| &x.title == f)) {
+                s.filter = None;
+            }
+            s.filter.clone().filter(|_| s.menu.is_none())
+        };
         // same results as on screen (reopening the start screen): keep the rows, just reset
-        if !keep && !sections.is_empty() && self.state.borrow().sections == sections {
+        if !keep && !sections.is_empty() && self.state.borrow().sections == sections && self.state.borrow().shown_filter == filter {
             let first = {
                 let s = self.state.borrow();
                 usize::from(s.switch && s.menu.is_none() && s.items.len() > 1 && self.entry.text().is_empty())
@@ -847,24 +985,27 @@ impl Ui {
         }
         let (previous, scroll) = (self.state.borrow().selected, self.scroll.vadjustment().value());
         self.state.borrow_mut().sections = sections.clone();
+        self.update_rail(&sections, filter.as_deref());
+        let sections: Vec<Section> = match &filter {
+            Some(f) => sections.into_iter().filter(|s| &s.title == f).collect(),
+            None => sections,
+        };
+        self.state.borrow_mut().shown_filter = filter;
         let t = std::time::Instant::now();
         self.list.remove_all();
         timing("  clear rows", t);
         let t = std::time::Instant::now();
         let mut items = Vec::new();
         let mut rows = Vec::new();
+        let mut kinds = Vec::new();
         // the clipboard history gets its own row style: numbers, pin dots, matched letters
         let query = self.entry.text();
         let clip = self.state.borrow().menu.is_none() && (query == "clip" || query.starts_with("clip "));
         let query_rest = if clip { query["clip".len()..].trim().to_owned() } else { String::new() };
-        if clip != self.list.has_css_class("clip") {
-            if clip {
-                self.list.add_css_class("clip");
-                fill_footer(&self.footer, &clip_keys());
-            } else {
-                self.list.remove_css_class("clip");
-                fill_footer(&self.footer, &KEYS.map(|(k, d)| (k.to_owned(), d)));
-            }
+        if clip {
+            self.list.add_css_class("clip");
+        } else {
+            self.list.remove_css_class("clip");
         }
         let chip = if clip { "clip" } else { sections.first().map(|s| mode(&s.title)).unwrap_or_default() };
         self.chip.set_text(chip);
@@ -879,13 +1020,12 @@ impl Ui {
                 self.list.append(&row);
                 rows.push((row, marker));
                 items.push(item);
+                kinds.push(section.title.clone());
                 if rest.peek().is_some() {
-                    self.list.append(&heading("also", section.busy));
+                    self.list.append(&heading("also", count - 1, section.busy));
                 }
-            } else if clip {
-                self.list.append(&count_heading(&section.title.to_lowercase(), count, section.busy));
             } else {
-                self.list.append(&heading(&section.title, section.busy));
+                self.list.append(&heading(&section.title.to_lowercase(), count, section.busy));
             }
             for item in rest {
                 let t = std::time::Instant::now();
@@ -896,6 +1036,7 @@ impl Ui {
                 }
                 rows.push((row, marker));
                 items.push(item);
+                kinds.push(section.title.clone());
             }
         }
         if items.is_empty() {
@@ -915,6 +1056,7 @@ impl Ui {
             let mut s = self.state.borrow_mut();
             s.items = items;
             s.rows = rows;
+            s.kinds = kinds;
             // ALT+TAB lands on the previous window, like every other switcher
             usize::from(s.switch && s.menu.is_none() && count > 1 && self.entry.text().is_empty())
         };
@@ -1021,6 +1163,7 @@ impl Ui {
             let mut s = self.state.borrow_mut();
             s.items = items;
             s.tiles = tiles;
+            s.kinds.clear();
             // the list's rows no longer match `items`: the next render must rebuild them
             s.rows.clear();
             s.sections.clear();
@@ -1083,6 +1226,7 @@ impl Ui {
         let Some((row, marker)) = s.rows.get(i) else {
             drop(s);
             self.show_preview();
+            self.update_bar();
             return;
         };
         marker.set_text("▌");
@@ -1103,13 +1247,17 @@ impl Ui {
         }
         drop(s);
         self.show_preview();
+        self.update_bar();
     }
 
     /// The list keeps the configured width; the preview column gets exactly the extra space.
     fn fit_panel(&self, column: bool) {
         let width = config::get().width;
+        // the rail takes its room from the list, so the panel stays as wide as configured
+        let rail = self.rail_shown();
+        self.rail.set_visible(rail);
         // on the list itself: with no horizontal scrollbar GTK ignores min-content-width
-        self.list.set_size_request(width, -1);
+        self.list.set_size_request(if rail { width - RAIL_WIDTH } else { width }, -1);
         let preview = self.preview_width();
         self.preview.pane.set_size_request(preview, -1);
         self.panel.set_size_request(if column { width + preview } else { width }, -1);
@@ -1119,6 +1267,123 @@ impl Ui {
             // a hidden text view still lays out what it holds (a long clip took 450 ms to select
             // the next row on Windows): let go of it
             self.preview.text.buffer().set_text("");
+        }
+    }
+
+    /// The rail is on in the settings and this is the launcher, not ALT+TAB.
+    fn rail_shown(&self) -> bool {
+        config::get().rail && !self.state.borrow().switch
+    }
+
+    /// One row per section (with "All" first) and their sizes; the modes light up when typed.
+    fn update_rail(&self, sections: &[Section], filter: Option<&str>) {
+        if !self.rail_shown() {
+            return;
+        }
+        let total: usize = sections.iter().map(|s| s.items.len()).sum();
+        let key = format!(
+            "{filter:?}|{total}|{}",
+            sections.iter().map(|s| format!("{}:{}", s.title, s.items.len())).collect::<Vec<_>>().join("|")
+        );
+        if self.state.borrow().rail_key != key {
+            clear(&self.rail_types);
+            self.rail_types.append(&rail_row("All", &total.to_string(), "rail-count", filter.is_none()));
+            let mut entries = vec![None];
+            for s in sections.iter().filter(|s| !s.items.is_empty()) {
+                let on = filter == Some(s.title.as_str());
+                self.rail_types.append(&rail_row(&s.title, &s.items.len().to_string(), "rail-count", on));
+                entries.push(Some(s.title.clone()));
+            }
+            let mut st = self.state.borrow_mut();
+            st.rail_entries = entries;
+            st.rail_key = key;
+        }
+        let query = self.entry.text();
+        let cfg = config::get();
+        let mut row = self.rail_modes.first_child();
+        for (_, key, fill, provider) in MODES {
+            let Some(w) = row else { break };
+            w.set_visible(cfg.enabled(provider));
+            if query == key || query.starts_with(fill) {
+                w.add_css_class("on");
+            } else {
+                w.remove_css_class("on");
+            }
+            row = w.next_sibling();
+        }
+    }
+
+    /// Show only the results of section `filter` (`None`: all of them).
+    fn set_filter(&self, filter: Option<String>) {
+        let sections = {
+            let mut s = self.state.borrow_mut();
+            if s.menu.is_some() {
+                return;
+            }
+            s.filter = filter;
+            s.sections.clone()
+        };
+        self.render(sections, false);
+    }
+
+    /// Alt+Down / Alt+Up: the next or previous type in the rail, round to "All".
+    fn step_filter(&self, delta: isize) {
+        let next = {
+            let s = self.state.borrow();
+            let n = s.rail_entries.len() as isize;
+            if n < 2 {
+                return;
+            }
+            let at = s.rail_entries.iter().position(|e| e == &s.filter).unwrap_or(0) as isize;
+            s.rail_entries[(at + delta).rem_euclid(n) as usize].clone()
+        };
+        self.set_filter(next);
+    }
+
+    /// The selected result and what the keys do with it.
+    fn update_bar(&self) {
+        let (name, kind, keys) = {
+            let s = self.state.borrow();
+            let menu = s.menu.as_ref().map(|m| m.item.title.clone());
+            match s.items.get(s.selected) {
+                Some(item) => {
+                    let cfg = config::get();
+                    let paste = crate::platform::CAN_PASTE.then_some(cfg.clip_paste.as_str());
+                    let keys = bar_actions(item, paste, menu.is_some());
+                    let (name, kind) = match menu {
+                        Some(title) => (title, "actions".to_owned()),
+                        None => (item.title.clone(), s.kinds.get(s.selected).map(|k| k.to_lowercase()).unwrap_or_default()),
+                    };
+                    (name, kind, keys)
+                }
+                None => (String::new(), String::new(), vec![("Close", "esc")]),
+            }
+        };
+        let name = name.lines().next().unwrap_or_default().to_owned();
+        let key = format!("{name}|{kind}|{keys:?}");
+        if self.state.borrow().bar_key == key {
+            return;
+        }
+        self.state.borrow_mut().bar_key = key;
+        self.bar.name.set_text(&name);
+        self.bar.kind.set_text(&kind);
+        clear(&self.bar.actions);
+        for (i, (verb, key)) in keys.iter().enumerate() {
+            let act = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            act.add_css_class("act");
+            if i == 0 && keys.len() > 1 {
+                act.add_css_class("primary");
+            }
+            act.append(&label(verb, "act-verb"));
+            let cap = label(key, "keycap");
+            cap.set_valign(gtk::Align::Center);
+            act.append(&cap);
+            self.bar.actions.append(&act);
+            if i == 0 && keys.len() > 1 {
+                let sep = gtk::Separator::new(gtk::Orientation::Vertical);
+                sep.add_css_class("bar-sep");
+                self.bar.actions.append(&sep);
+            }
         }
     }
 
@@ -1261,6 +1526,32 @@ impl Ui {
                 crate::platform::paste(&address, &class);
             }
         });
+    }
+}
+
+impl ActionBar {
+    fn new() -> Self {
+        let name = label("", "bar-name");
+        name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        name.set_max_width_chars(40);
+        let kind = label("", "bar-kind");
+        let actions = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        actions.add_css_class("bar-actions");
+        ActionBar { name, kind, actions }
+    }
+
+    fn root(&self) -> gtk::Box {
+        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        bar.add_css_class("bar");
+        let context = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        context.set_hexpand(true);
+        self.kind.set_valign(gtk::Align::Baseline);
+        self.name.set_valign(gtk::Align::Baseline);
+        context.append(&self.name);
+        context.append(&self.kind);
+        bar.append(&context);
+        bar.append(&self.actions);
+        bar
     }
 }
 
@@ -1961,11 +2252,10 @@ fn highlight(text: &str, pattern: &str) -> String {
     out
 }
 
-/// A lowercase section label with its size, no rule: `today 3`.
-fn count_heading(title: &str, count: usize, busy: bool) -> gtk::ListBoxRow {
+/// A quiet section label with its size: `apps 3`.
+fn heading(title: &str, count: usize, busy: bool) -> gtk::ListBoxRow {
     let b = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     b.add_css_class("heading");
-    b.add_css_class("compact");
     b.append(&label(title, "heading-title"));
     b.append(&label(&count.to_string(), "heading-count"));
     if busy {
@@ -2033,18 +2323,37 @@ fn answer_row(item: &Item) -> (gtk::ListBoxRow, gtk::Label) {
     (gtk::ListBoxRow::builder().child(&b).build(), gtk::Label::new(None))
 }
 
-fn heading(title: &str, busy: bool) -> gtk::ListBoxRow {
+/// One line of the rail: a name and, dimmer on the right, a count or a mode's prefix.
+fn rail_row(name: &str, aside: &str, aside_class: &str, on: bool) -> gtk::Box {
     let b = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    b.add_css_class("heading");
-    b.append(&label(title, "heading-title"));
-    if busy {
-        b.append(&label("…", "heading-busy"));
+    b.add_css_class("rail-item");
+    if on {
+        b.add_css_class("on");
     }
-    let rule = gtk::Separator::new(gtk::Orientation::Horizontal);
-    rule.set_hexpand(true);
-    rule.set_valign(gtk::Align::Center);
-    b.append(&rule);
-    gtk::ListBoxRow::builder().selectable(false).activatable(false).child(&b).build()
+    let n = label(name, "rail-name");
+    n.set_hexpand(true);
+    n.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    b.append(&n);
+    b.append(&label(aside, aside_class));
+    b
+}
+
+/// Which direct child of `container` is at (`x`, `y`), counted from 0 (hidden ones count too).
+fn child_at(container: &gtk::Box, x: f64, y: f64) -> Option<usize> {
+    let mut hit = container.pick(x, y, gtk::PickFlags::DEFAULT)?;
+    while hit.parent().as_ref() != Some(container.upcast_ref()) {
+        hit = hit.parent()?;
+    }
+    let mut i = 0;
+    let mut child = container.first_child();
+    while let Some(c) = child {
+        if c == hit {
+            return Some(i);
+        }
+        i += 1;
+        child = c.next_sibling();
+    }
+    None
 }
 
 fn item_row(item: &Item) -> (gtk::ListBoxRow, gtk::Label) {
@@ -2065,6 +2374,7 @@ fn item_row(item: &Item) -> (gtk::ListBoxRow, gtk::Label) {
     };
     glyph.set_size_request(ICON_SIZE, -1);
     let title = label(&item.title, "title");
+    title.add_css_class("name");
     title.set_ellipsize(gtk::pango::EllipsizeMode::End);
     title.set_max_width_chars(52);
     let sub = label(&item.subtitle, "sub");
@@ -2100,6 +2410,23 @@ mod tests {
         assert_eq!(copied(&clip("Yesterday", "Mon 22:04")).as_deref(), Some("copied Mon 22:04"));
         assert_eq!(copied(&Item { id: "clip:00ff".into(), ..Default::default() }).as_deref(), Some("pinned"));
         assert_eq!(copied(&Item::default()), None);
+    }
+
+    #[test]
+    fn action_bar_names_what_enter_does() {
+        use super::{Item, bar_actions};
+        use crate::item::Action;
+        let window = Item { action: Action::Focus("0x1".into()), ..Default::default() };
+        assert_eq!(bar_actions(&window, None, false), [("Switch to window", "↵"), ("Bring here", "^↵"), ("Actions", "^K")]);
+        let app = Item { id: "app:kitty.desktop".into(), action: Action::Run("kitty".into()), ..Default::default() };
+        assert_eq!(bar_actions(&app, None, false)[0], ("Open", "↵"));
+        assert_eq!(bar_actions(&app, None, true), [("Open", "↵"), ("Back", "esc")]);
+        let clip = Item { pin: Some("1\tx".into()), action: Action::Copy("x".into()), ..Default::default() };
+        assert_eq!(bar_actions(&clip, Some("shift-enter"), false)[..2], [("Copy", "↵"), ("Paste", "⇧↵")]);
+        assert_eq!(bar_actions(&clip, Some("enter"), false)[..2], [("Paste", "↵"), ("Copy", "⇧↵")]);
+        assert_eq!(bar_actions(&clip, None, false), [("Copy", "↵"), ("Pin", "^F"), ("Actions", "^K")]);
+        let folder = Item { action: Action::Open("/tmp".into()), complete: Some("/tmp/".into()), ..Default::default() };
+        assert_eq!(bar_actions(&folder, None, false), [("Open", "↵"), ("Complete", "⇥"), ("Actions", "^K")]);
     }
 
     #[test]
