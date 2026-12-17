@@ -76,7 +76,7 @@ zunder --version
 
 | Type | You get |
 |------|---------|
-| nothing | Home: pinned tiles, codes that just came in, recent launches |
+| nothing | Home: pinned tiles, codes that just came in, your apps |
 | `firefox` | fuzzy search over windows, apps, commands and plugins |
 | `2^10/3`, `sqrt(2)*pi` | calculator |
 | `5 km in mi`, `30c`, `100 usd in chf` | unit and currency conversion |
@@ -185,16 +185,17 @@ With an empty query you get Home, top to bottom:
    plugin has something; it fills in a moment after zunder opens, opening never waits for it.
    Items here leave no trace: no launch history, no favorites, no shortcuts. See
    [plugins](plugins.md#start-screen).
-3. **recent**: what you launched last from zunder, newest first, with how long ago. On a fresh
-   install, suggested apps (browsers, terminals, file managers, editors, chat apps).
-4. Notices like "zunder 0.9 is out" get their own row above recent.
+3. **apps**: your apps, most used first, then suggested ones (browsers, terminals, file managers,
+   editors, chat apps), as many as `start_apps` says (24). Apps that are tiles already aren't
+   listed again. The rows are tight so most fit without scrolling; Down goes on into the list.
+4. Notices like "zunder 0.9 is out" get their own row above the apps.
 
 The prompt shows the date and time, and the bottom strip names the modes (`clip`, `f`, the
 home plugins' prefixes, `:`, `>`); click one to type it. As soon as you type, the results take
 over with the side rail and the action bar.
 
 Settings → Start screen → Home off gives the plain list instead: favorites, open windows
-(`start_windows`) and apps (`start_apps`). The first-run screen is always the plain list.
+(`start_windows`) and apps. The first-run screen is always the plain list.
 
 ## Favorites
 
@@ -228,6 +229,9 @@ bottom. On macOS, SUPER is ⌘ and ALT is Option.
 
 Every launch is appended to `~/.local/share/zunder/launches.jsonl`. Nothing trims it. `history`
 lists it newest first with the time, `history <text>` searches it, and Enter runs an entry again.
+Clipboard entries and anything that copies text are never written to it, they can hold
+passwords; zunder 0.8.0 did log Windows clipboard entries, and the server takes them out of the
+file when it starts.
 
 ## World clock
 
