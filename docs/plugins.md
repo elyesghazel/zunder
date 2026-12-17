@@ -48,6 +48,7 @@ A few comments near the top (first 30 lines) configure it. All of them are optio
 | `glyph` | puzzle piece | Nerd Font icon, the character itself or `\uXXXX` ([cheat sheet](https://www.nerdfonts.com/cheat-sheet)) |
 | `mode` | `search` | `search` or `command` |
 | `private` | off | no value: favorites and keybinds on this plugin's results never sync (see Sync in [configuration](configuration.md)) |
+| `home` | off | no value: the plugin may put one item on the start screen, see [Start screen](#start-screen) |
 | `setting` | none | a value you fill in under Settings → Plugins, see below. Repeat it for more |
 
 ## Settings
@@ -148,6 +149,37 @@ if nmcli -t connection show --active | grep -q wg0; then nmcli connection down w
 
 Command plugins show up in normal search under their name. Enter runs the script once, with no
 arguments, detached.
+
+## Start screen
+
+A search-mode plugin with `# @zunder.home` in its header can put one item on the start screen,
+under "just arrived". Every time zunder opens, it runs the script in the background with an
+empty query and `ZUNDER_HOME=1` set. The first line with an action is shown; print nothing when
+there's nothing worth showing, and the row stays hidden.
+
+```sh
+#!/bin/sh
+# @zunder.name   Mail Codes
+# @zunder.prefix code
+# @zunder.home
+if [ "$ZUNDER_HOME" = 1 ]; then
+  # only something fresh, or nothing at all
+  newest-code --max-age 5m | jq -c '{title: .code, subtitle: .from, hint: .ago, action: {copy: .code}}'
+  exit
+fi
+```
+
+- Opening never waits for it. Until the script answers, the start screen shows what it printed
+  last time (if that was under a minute ago), then the fresh answer fills in.
+- It isn't killed when zunder closes, only after 20 seconds, so a slow fetch still finishes and
+  the next open has it. A new run starts at most every 5 seconds, never two at once.
+- Errors and a non-zero exit show nothing. Keep stderr for yourself.
+- The item leaves no trace: Enter doesn't add it to the launch history or the launch log, and it
+  can't be a favorite or get a shortcut, so nothing of it syncs. It's for things that pass, like
+  login codes.
+- It shows big: the title as the value (six or eight digits are grouped, `482 913`), then
+  subtitle and hint. Its `actions` work in `Ctrl+K` as usual.
+- Command-mode plugins can't use it: running one does something.
 
 ## Examples
 

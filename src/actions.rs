@@ -91,7 +91,8 @@ pub fn menu(item: &Item, windows: &[Client], favorite: bool, query: &str) -> Vec
         add(&extra.title, glyph, "", extra.action.clone());
     }
 
-    if !item.id.is_empty() {
+    // a home plugin's login code leaves no trace: no favorite (they sync), no shortcut
+    if !item.id.is_empty() && !crate::home::is_passing(&item.id) {
         let set = |key: &str| Action::Set { key: key.into(), value: None };
         add(if favorite { "Remove from favorites" } else { "Add to favorites" }, "\u{f005}", "^F", set(FAVORITE));
         add("Set a global shortcut", "\u{f11c}", "^B", set(KEYBIND));

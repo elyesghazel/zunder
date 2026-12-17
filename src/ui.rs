@@ -17,6 +17,7 @@ use crate::settings_window;
 use crate::store;
 use crate::theme;
 use crate::engine::{Engine, Job, Section, Sink};
+use crate::home;
 use crate::item::Item;
 use crate::providers::windows::{self, Client};
 use crate::ipc;
@@ -38,6 +39,14 @@ const MODES: [(&str, &str, &str, &str); 7] = [
     ("Shell", ">", ">", "Shell"),
     ("Themes", "theme", "theme ", "Themes"),
     ("Settings", "settings", "settings ", "Settings"),
+];
+/// The start screen's bottom strip: key, name, what a click types, provider title. Home plugins'
+/// prefixes go after Files.
+const HOME_MODES: [(&str, &str, &str, &str); 4] = [
+    ("clip", "clipboard", "clip ", "Clipboard"),
+    ("f", "files", "f ", "Files"),
+    (":", "emoji", ":", "Emoji"),
+    (">", "shell", ">", "Shell"),
 ];
 /// ALT+TAB thumbnail size; the screenshot is fitted inside.
 const TILE_WIDTH: i32 = 280;
@@ -92,6 +101,20 @@ struct State {
     kinds: Vec<String>,
     /// What the action bar last showed.
     bar_key: String,
+    /// The start screen is showing (Home): `items` are its tiles, plugin items and rows.
+    home: bool,
+    /// One per item while `home` is on, for the selection.
+    cells: Vec<gtk::Widget>,
+    /// How many of the first items are pinned tiles.
+    home_tiles: usize,
+    /// The tile Up goes back to.
+    home_tile: usize,
+    /// The empty query's results Home was drawn from.
+    home_sections: Vec<Section>,
+    /// What the `@zunder.home` plugins found.
+    home_codes: Vec<Item>,
+    /// What Home last drew, so reopening doesn't rebuild it.
+    home_key: String,
 }
 
 /// What Ctrl+K opened, and what to go back to.
@@ -131,6 +154,13 @@ struct Ui {
     rail_types: gtk::Box,
     rail_modes: gtk::Box,
     bar: ActionBar,
+    /// The results (with rail and preview), or Home on an empty query.
+    stack: gtk::Stack,
+    home_scroll: gtk::ScrolledWindow,
+    home_box: gtk::Box,
+    /// The action bar, or Home's strip of modes.
+    bars: gtk::Stack,
+    foot: gtk::Box,
     preview: Preview,
     switcher: gtk::Box,
     /// The grid, or one titled grid per workspace in the overview.
@@ -143,6 +173,7 @@ struct Ui {
     /// `seq` for background jobs: they stop (and kill their scripts) once it moves on.
     live: Arc<AtomicU64>,
     capture_tx: async_channel::Sender<String>,
+    home_tx: async_channel::Sender<Vec<Item>>,
 }
 
 /// Results from a background job for query `seq`. `first` is its first message (it makes the
@@ -448,11 +479,32 @@ impl Ui {
         body.append(&scroll);
         body.append(&preview.pane);
 
+        let home_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        home_box.add_css_class("home");
+        let home_scroll = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .child(&home_box)
+            .build();
+        home_scroll.set_hexpand(true);
+        // same height either way, so the panel doesn't jump on the first key
+        let stack = gtk::Stack::new();
+        stack.set_hhomogeneous(false);
+        stack.set_vhomogeneous(true);
+        stack.add_named(&body, Some("list"));
+        stack.add_named(&home_scroll, Some("home"));
+        let foot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        foot.add_css_class("foot");
+        let bars = gtk::Stack::new();
+        bars.set_hhomogeneous(false);
+        bars.set_vhomogeneous(true);
+        bars.add_named(&bar.root(), Some("bar"));
+        bars.add_named(&foot, Some("foot"));
+
         panel.append(&prompt);
         panel.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        panel.append(&body);
+        panel.append(&stack);
         panel.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        panel.append(&bar.root());
+        panel.append(&bars);
         let groups = gtk::Box::new(gtk::Orientation::Vertical, 0);
         groups.add_css_class("groups");
         let groups_scroll = gtk::ScrolledWindow::builder()
@@ -481,6 +533,7 @@ impl Ui {
 
         let (plugin_tx, plugin_rx) = async_channel::unbounded();
         let (capture_tx, capture_rx) = async_channel::unbounded::<String>();
+        let (home_tx, home_rx) = async_channel::unbounded::<Vec<Item>>();
         let ui = Rc::new(Ui {
             window,
             panel,
@@ -493,6 +546,11 @@ impl Ui {
             rail_types,
             rail_modes,
             bar,
+            stack,
+            home_scroll,
+            home_box,
+            bars,
+            foot,
             preview,
             switcher,
             groups,
@@ -522,12 +580,34 @@ impl Ui {
                 rail_key: String::new(),
                 kinds: Vec::new(),
                 bar_key: String::new(),
+                home: false,
+                cells: Vec::new(),
+                home_tiles: 0,
+                home_tile: 0,
+                home_sections: Vec::new(),
+                home_codes: Vec::new(),
+                home_key: String::new(),
             }),
             plugin_tx,
             live: Arc::new(AtomicU64::new(0)),
             capture_tx,
+            home_tx,
         });
         ui.connect();
+
+        // a home plugin answered (a login code arrived): fill it in, wherever the selection is
+        let ui2 = ui.clone();
+        glib::spawn_future_local(async move {
+            while let Ok(items) = home_rx.recv().await {
+                if ui2.state.borrow().home_codes == items {
+                    continue;
+                }
+                ui2.state.borrow_mut().home_codes = items;
+                if ui2.state.borrow().home {
+                    ui2.draw_home(false);
+                }
+            }
+        });
 
         // a fresh screenshot landed: redraw if it belongs to the selected window
         let ui2 = ui.clone();
@@ -655,6 +735,26 @@ impl Ui {
                 // typing turns the grid into the searchable list
                 if let Some(c) = key.to_unicode().filter(|c| !c.is_control() && !ctrl) {
                     ui.leave_strip(&c.to_string());
+                    return glib::Propagation::Stop;
+                }
+            }
+            // Home: Alt+1…5 opens a tile, Left/Right walk the tiles
+            if ui.state.borrow().home {
+                let (tiles, selected) = {
+                    let s = ui.state.borrow();
+                    (s.home_tiles, s.selected)
+                };
+                if mods.contains(gdk::ModifierType::ALT_MASK)
+                    && let Some(n) = key.to_unicode().and_then(|c| c.to_digit(10)).filter(|n| (1..=home::MAX_PINNED as u32).contains(n))
+                {
+                    if (n as usize) <= tiles {
+                        ui.activate(n as usize - 1);
+                    }
+                    return glib::Propagation::Stop;
+                }
+                if selected < tiles && matches!(key, gdk::Key::Left | gdk::Key::Right) {
+                    let next = if key == gdk::Key::Right { (selected + 1).min(tiles - 1) } else { selected.saturating_sub(1) };
+                    ui.select(next);
                     return glib::Propagation::Stop;
                 }
             }
@@ -948,6 +1048,12 @@ impl Ui {
             timing("render tiles", t);
             return;
         }
+        if query.is_empty() && !self.state.borrow().switch && config::get().home && !sections.iter().any(|s| s.title == "Welcome") {
+            let t = std::time::Instant::now();
+            self.render_home(sections);
+            timing("render home", t);
+            return;
+        }
         for (title, job) in jobs {
             let (tx, live) = (self.plugin_tx.clone(), self.live.clone());
             std::thread::spawn(move || run_job(seq, title, job, tx, live));
@@ -959,6 +1065,7 @@ impl Ui {
 
     /// Show `sections`. `keep` holds the selection and scroll (late results merging in).
     fn render(&self, sections: Vec<Section>, keep: bool) {
+        self.leave_home();
         // the rail's filter, while its section is there; the Ctrl+K menu is never filtered
         let filter = {
             let mut s = self.state.borrow_mut();
@@ -1074,6 +1181,7 @@ impl Ui {
     /// The ALT+TAB grid: one thumbnail per window, the previous one selected. The overview
     /// (`hold`) splits it into one titled grid per workspace.
     fn render_strip(self: &Rc<Self>, sections: Vec<Section>) {
+        self.leave_home();
         let items: Vec<Item> = sections
             .into_iter()
             .flat_map(|s| s.items)
@@ -1189,6 +1297,10 @@ impl Ui {
     }
 
     fn step(&self, delta: isize) {
+        if self.state.borrow().home {
+            self.home_step(delta);
+            return;
+        }
         let (selected, n) = {
             let s = self.state.borrow();
             (s.selected as isize, s.items.len() as isize)
@@ -1200,6 +1312,31 @@ impl Ui {
 
     fn select(&self, i: usize) {
         let mut s = self.state.borrow_mut();
+        if s.home && !s.strip {
+            if let Some(c) = s.cells.get(s.selected) {
+                c.remove_css_class("selected");
+            }
+            s.selected = i;
+            if i < s.home_tiles {
+                s.home_tile = i;
+            }
+            if let Some(c) = s.cells.get(i) {
+                c.add_css_class("selected");
+                let adj = self.home_scroll.vadjustment();
+                if i < s.home_tiles {
+                    adj.set_value(0.0);
+                } else if let Some(b) = c.compute_bounds(&self.home_box) {
+                    let (y, h) = (f64::from(b.y()), f64::from(b.height()));
+                    if y < adj.value() {
+                        // the row's label above it comes along
+                        adj.set_value(y - 2.0 * h);
+                    } else if y + h > adj.value() + adj.page_size() {
+                        adj.set_value(y + h - adj.page_size());
+                    }
+                }
+            }
+            return;
+        }
         if s.strip {
             if let Some(t) = s.tiles.get(s.selected) {
                 t.child.remove_css_class("selected");
@@ -1510,15 +1647,18 @@ impl Ui {
             wanted.then(|| s.prev_window.clone()).flatten().filter(|_| crate::platform::CAN_PASTE && s.menu.is_none())
         };
         self.hide();
-        {
-            let mut st = self.state.borrow_mut();
-            st.engine.history.bump(&item.id);
-            // clipboard entries can hold anything: their queries are not worth keeping
-            if !item.id.starts_with("clip") {
-                st.engine.picks.record(&query, &item.id);
+        // a login code from a home plugin leaves no trace: no history, no launch log
+        if !home::is_passing(&item.id) {
+            {
+                let mut st = self.state.borrow_mut();
+                st.engine.history.bump(&item.id);
+                // clipboard entries can hold anything: their queries are not worth keeping
+                if !item.id.starts_with("clip") {
+                    st.engine.picks.record(&query, &item.id);
+                }
             }
+            store::log_launch(&item);
         }
-        store::log_launch(&item);
         // run after the surface is gone so focus lands where the action puts it
         glib::idle_add_local_once(move || {
             item.action.execute();
@@ -1867,7 +2007,7 @@ impl Ui {
             Some(line) => crate::providers::clipboard::pinned(line, &i),
             None => Some(i),
         });
-        let Some(item) = item.filter(|i| !i.id.is_empty()) else {
+        let Some(item) = item.filter(|i| !i.id.is_empty() && !home::is_passing(&i.id)) else {
             self.status.set_text("can't favorite this one");
             return;
         };
@@ -1883,7 +2023,7 @@ impl Ui {
     }
 
     fn start_recording_item(&self, item: Option<Item>) {
-        let Some(item) = item.filter(|i| !i.id.is_empty()) else {
+        let Some(item) = item.filter(|i| !i.id.is_empty() && !home::is_passing(&i.id)) else {
             self.status.set_text("can't bind this one");
             return;
         };
@@ -2157,6 +2297,270 @@ impl Ui {
     }
 }
 
+/// Home, the start screen: pinned tiles, what home plugins just found, the newest launches,
+/// and a strip of modes at the bottom. Typing switches to the results.
+impl Ui {
+    /// The home plugins zunder asks on every open: search mode only, a command would run.
+    fn home_plugins(&self) -> Vec<crate::providers::plugins::Plugin> {
+        if !config::get().enabled("Plugins") {
+            return Vec::new();
+        }
+        self.state.borrow().engine.plugins.list().iter().filter(|p| p.home && !p.command).cloned().collect()
+    }
+
+    /// Draw Home from the empty query's results, with what the plugins found last time, and ask
+    /// them again in the background.
+    fn render_home(self: &Rc<Self>, sections: Vec<Section>) {
+        let plugins = self.home_plugins();
+        {
+            let mut s = self.state.borrow_mut();
+            s.home_sections = sections;
+            s.home_codes = if plugins.is_empty() { Vec::new() } else { home::cached() };
+        }
+        let tx = self.home_tx.clone();
+        home::refresh(plugins, move |items| {
+            let _ = tx.send_blocking(items);
+        });
+        self.draw_home(true);
+    }
+
+    /// Build Home's widgets, or only reset the selection when nothing changed since the last
+    /// open. `reset` selects the first tile; otherwise the selected item stays selected.
+    fn draw_home(self: &Rc<Self>, reset: bool) {
+        let now = chrono::Local::now();
+        self.status.set_text(&now.format("%a %-d %b · %H:%M").to_string());
+        self.chip.set_visible(false);
+        self.stack.set_visible_child_name("home");
+        self.bars.set_visible_child_name("foot");
+        let (model, codes, previous) = {
+            let s = self.state.borrow();
+            let t = std::time::Instant::now();
+            let launches = store::recent_launches();
+            timing("  launch log", t);
+            let previous = s.items.get(s.selected).filter(|_| s.home).map(|i| i.id.clone());
+            (home::build(&s.home_sections, launches, now.timestamp()), s.home_codes.clone(), previous)
+        };
+        let modes = self.home_modes();
+        let key = format!("{model:?}|{codes:?}|{modes:?}");
+        if self.state.borrow().home && self.state.borrow().home_key == key {
+            if reset {
+                self.home_scroll.vadjustment().set_value(0.0);
+                self.select(0);
+            }
+            return;
+        }
+
+        clear(&self.home_box);
+        let mut items = Vec::new();
+        let mut cells: Vec<gtk::Widget> = Vec::new();
+        let mut kinds = Vec::new();
+        let mut add = |item: Item, cell: gtk::Widget, kind: &str, items: &mut Vec<Item>| {
+            let click = gtk::GestureClick::new();
+            let (ui, i) = (self.clone(), items.len());
+            click.connect_released(move |_, _, _, _| ui.activate(i));
+            cell.add_controller(click);
+            cells.push(cell);
+            items.push(item);
+            kinds.push(kind.to_owned());
+        };
+        let tiles = model.pinned.len();
+        if tiles > 0 {
+            self.home_box.append(&label("pinned", "home-label"));
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            row.add_css_class("home-tiles");
+            row.set_homogeneous(true);
+            for (n, item) in model.pinned.into_iter().enumerate() {
+                let tile = home_tile(&item, n + 1);
+                row.append(&tile);
+                add(item, tile.upcast(), "Pinned", &mut items);
+            }
+            // fewer tiles keep their size
+            for _ in tiles..home::MAX_PINNED {
+                row.append(&gtk::Box::new(gtk::Orientation::Vertical, 0));
+            }
+            self.home_box.append(&row);
+        }
+        if !codes.is_empty() {
+            self.home_box.append(&label("just arrived", "home-label"));
+            for item in codes {
+                let card = home_code(&item);
+                self.home_box.append(&card);
+                add(item, card.upcast(), "Just arrived", &mut items);
+            }
+        }
+        for section in model.notices {
+            self.home_box.append(&label(&section.title.to_lowercase(), "home-label"));
+            for item in section.items {
+                let (row, _) = item_box(&item);
+                row.add_css_class("home-row");
+                self.home_box.append(&row);
+                add(item, row.upcast(), &section.title, &mut items);
+            }
+        }
+        if !model.recent.is_empty() {
+            self.home_box.append(&label("recent", "home-label"));
+            for item in model.recent {
+                let (row, _) = item_box(&item);
+                row.add_css_class("home-row");
+                self.home_box.append(&row);
+                add(item, row.upcast(), "Recent", &mut items);
+            }
+        }
+        clear(&self.foot);
+        for (key, name, fill) in &modes {
+            let mode = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            mode.add_css_class("foot-mode");
+            mode.append(&label(key, "foot-key"));
+            mode.append(&label(name, "foot-name"));
+            let click = gtk::GestureClick::new();
+            let (ui, fill) = (self.clone(), fill.clone());
+            click.connect_released(move |_, _, _, _| {
+                ui.entry.set_text(&fill);
+                ui.entry.set_position(-1);
+                ui.entry.grab_focus_without_selecting();
+            });
+            mode.add_controller(click);
+            self.foot.append(&mode);
+        }
+
+        let n = items.len();
+        let selected = match (reset, previous) {
+            (false, Some(id)) => items.iter().position(|i| i.id == id).unwrap_or(0),
+            _ => 0,
+        };
+        {
+            let mut s = self.state.borrow_mut();
+            s.home = true;
+            s.items = items;
+            s.cells = cells;
+            s.kinds = kinds;
+            s.home_tiles = tiles;
+            s.home_tile = 0;
+            s.home_key = key;
+            // the list's rows no longer match `items`: the next render must rebuild them
+            s.rows.clear();
+            s.sections.clear();
+            s.selected = 0;
+        }
+        self.fit_panel(false);
+        if n == 0 {
+            self.home_box.append(&label("  nothing here yet", "empty"));
+            return;
+        }
+        if reset {
+            self.home_scroll.vadjustment().set_value(0.0);
+        }
+        self.select(selected);
+    }
+
+    /// Key, name and what a click types for each mode in Home's bottom strip.
+    fn home_modes(&self) -> Vec<(String, String, String)> {
+        let cfg = config::get();
+        let plugins: Vec<(String, String, String)> = self
+            .home_plugins()
+            .into_iter()
+            .map(|p| (p.prefix.clone(), p.name.to_lowercase(), format!("{} ", p.prefix)))
+            .collect();
+        let builtin = |(key, name, fill, provider): (&str, &str, &str, &str)| {
+            cfg.enabled(provider).then(|| (key.to_owned(), name.to_owned(), fill.to_owned()))
+        };
+        let (first, rest) = HOME_MODES.split_at(2);
+        first.iter().copied().filter_map(builtin).chain(plugins).chain(rest.iter().copied().filter_map(builtin)).collect()
+    }
+
+    /// Typing (or a menu) leaves Home for the results.
+    fn leave_home(&self) {
+        let mut s = self.state.borrow_mut();
+        if !s.home {
+            return;
+        }
+        s.home = false;
+        s.cells.clear();
+        s.home_key.clear();
+        drop(s);
+        self.stack.set_visible_child_name("list");
+        self.bars.set_visible_child_name("bar");
+    }
+
+    /// Down and Up on Home: the tiles are one stop (Up comes back to the tile you left), the
+    /// rows below one each, round at the ends.
+    fn home_step(&self, delta: isize) {
+        let (selected, n, tiles, tile) = {
+            let s = self.state.borrow();
+            (s.selected, s.items.len(), s.home_tiles, s.home_tile)
+        };
+        if n == 0 {
+            return;
+        }
+        let row = usize::from(tiles > 0);
+        let stops = row + n - tiles;
+        let at = if selected < tiles { 0 } else { selected - tiles + row };
+        let next = (at as isize + delta).rem_euclid(stops as isize) as usize;
+        self.select(if next < row { tile.min(tiles - 1) } else { tiles + next - row });
+    }
+}
+
+/// A pinned tile: icon, name, and its Alt+number in the corner.
+fn home_tile(item: &Item, n: usize) -> gtk::Overlay {
+    let b = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    b.add_css_class("home-tile-body");
+    let glyph: gtk::Widget = match icon(item).filter(|_| config::get().icons) {
+        Some(image) => {
+            image.set_pixel_size(28);
+            image.upcast()
+        }
+        None => {
+            let glyph = label(&item.glyph, "home-tile-glyph");
+            if let Some(tint) = crate::theme::parse_hex(&item.tint) {
+                let text = glib::markup_escape_text(&item.glyph);
+                glyph.set_markup(&format!("<span foreground=\"{tint}\">{text}</span>"));
+            }
+            glyph.upcast()
+        }
+    };
+    glyph.set_halign(gtk::Align::Center);
+    let name = label(&item.title, "home-tile-name");
+    name.add_css_class("name");
+    name.set_xalign(0.5);
+    name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    name.set_max_width_chars(14);
+    b.append(&glyph);
+    b.append(&name);
+    let tile = gtk::Overlay::new();
+    tile.add_css_class("home-tile");
+    tile.set_child(Some(&b));
+    let num = label(&n.to_string(), "home-num");
+    num.set_halign(gtk::Align::End);
+    num.set_valign(gtk::Align::Start);
+    tile.add_overlay(&num);
+    tile.set_tooltip_text(Some(&format!("Alt+{n}")));
+    tile
+}
+
+/// A plugin's item on Home, e.g. a login code: the value big, where it's from, what Enter does.
+fn home_code(item: &Item) -> gtk::Box {
+    let b = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    b.add_css_class("home-code");
+    let glyph = label(&item.glyph, "home-code-glyph");
+    glyph.set_valign(gtk::Align::Center);
+    let value = label(&home::grouped(&item.title), "home-code-value");
+    value.set_valign(gtk::Align::Center);
+    value.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    value.set_max_width_chars(24);
+    let meta = [item.subtitle.as_str(), item.hint.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+    let meta = label(&meta, "home-code-meta");
+    meta.set_valign(gtk::Align::Center);
+    meta.set_hexpand(true);
+    meta.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    let verb = bar_actions(item, None, true).first().map(|(verb, _)| verb.to_lowercase()).unwrap_or_default();
+    let enter = label(&format!("↵ {verb}"), "home-code-key");
+    enter.set_valign(gtk::Align::Center);
+    for w in [&glyph, &value, &meta, &enter] {
+        b.append(w);
+    }
+    b
+}
+
 /// Hyprland combo for a key event, e.g. `SUPER + SHIFT + F`. Needs a modifier (F-keys don't).
 fn combo(key: gdk::Key, mods: gdk::ModifierType) -> Option<String> {
     let name = key.to_lower().name()?.to_string();
@@ -2357,6 +2761,12 @@ fn child_at(container: &gtk::Box, x: f64, y: f64) -> Option<usize> {
 }
 
 fn item_row(item: &Item) -> (gtk::ListBoxRow, gtk::Label) {
+    let (b, marker) = item_box(item);
+    (gtk::ListBoxRow::builder().child(&b).build(), marker)
+}
+
+/// A result's line: marker, icon or glyph, title, subtitle, hint.
+fn item_box(item: &Item) -> (gtk::Box, gtk::Label) {
     let b = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     b.add_css_class("item");
     let marker = label("▏", "marker");
@@ -2386,7 +2796,7 @@ fn item_row(item: &Item) -> (gtk::ListBoxRow, gtk::Label) {
     for w in [&title, &sub, &hint] {
         b.append(w);
     }
-    (gtk::ListBoxRow::builder().child(&b).build(), marker)
+    (b, marker)
 }
 
 #[cfg(test)]

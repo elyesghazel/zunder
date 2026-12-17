@@ -82,6 +82,9 @@ src/
 5. Each provider returns `Item`s with a score. Items are sorted, cut to 12 per section (with a
    relevance cutoff), split into sections by `group`, and sections are sorted by their best score.
 6. Favorites are prepended on an empty query; shortcut combos and ★ are written into the hints.
+   On an empty query the UI draws Home (`src/home.rs` builds it) instead of the list: tiles
+   from the favorites or the Apps section, rows from the end of the launch log, and the
+   `@zunder.home` plugins' items, which arrive later over their own channel.
 7. Enter runs the item's `Action` after the surface is gone, bumps its launch count and appends
    it to the launch log.
 

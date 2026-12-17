@@ -196,9 +196,49 @@ pub fn launches() -> Vec<Entry> {
     entries
 }
 
+/// The newest launches, newest first, from the end of the log only: it's never trimmed, and the
+/// start screen reads it on every open.
+pub fn recent_launches() -> Vec<Entry> {
+    tail(&data_dir().join("launches.jsonl"), 32 * 1024)
+}
+
+fn tail(path: &Path, bytes: u64) -> Vec<Entry> {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = fs::File::open(path) else { return Vec::new() };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let from = len.saturating_sub(bytes);
+    let mut buf = Vec::new();
+    if f.seek(SeekFrom::Start(from)).is_err() || f.read_to_end(&mut buf).is_err() {
+        return Vec::new();
+    }
+    let text = String::from_utf8_lossy(&buf);
+    // started mid-file: the first line is cut
+    let skip = usize::from(from > 0);
+    let mut entries: Vec<Entry> = text.lines().skip(skip).filter_map(|l| serde_json::from_str(l).ok()).collect();
+    entries.reverse();
+    entries
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_newest_launches_from_the_end() {
+        let dir = tmp("tail");
+        let path = dir.join("launches.jsonl");
+        let line = |at: i64| format!("{{\"at\":{at},\"item\":{{\"id\":\"app:{at}\",\"title\":\"x\"}}}}\n");
+        let text: String = (1..=50).map(line).collect();
+        fs::write(&path, &text).unwrap();
+        let all = tail(&path, 1 << 20);
+        assert_eq!((all.len(), all[0].at, all[49].at), (50, 50, 1));
+        // only the last few hundred bytes: the cut line is skipped, the rest are whole
+        let some = tail(&path, 200);
+        assert!(!some.is_empty() && some.len() < 50);
+        assert_eq!(some[0].at, 50);
+        assert!(some.iter().all(|e| e.item.id == format!("app:{}", e.at)));
+        assert!(tail(&dir.join("missing"), 100).is_empty());
+    }
 
     fn tmp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("zunder-store-test-{name}-{}", std::process::id()));
