@@ -66,7 +66,8 @@ Enter) faster; zunder isn't trying to be a Raycast clone.
 - [x] pinned tiles (favorites, or the most used apps), `Alt+1…5`
 - [x] `@zunder.home` plugins put one item on the start screen, in the background (fresh mail
       login codes from the `code` plugin); never synced or logged
-- [x] recent launches, date and time in the prompt, the modes along the bottom
+- [x] the apps list (most used first), date and time in the prompt, the modes along the bottom
+- [x] clipboard entries never reach the launch log; 0.8.0's are cleaned out of it
 - [x] sharper panel corners (3 px)
 
 **Later**

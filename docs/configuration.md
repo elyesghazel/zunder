@@ -41,7 +41,7 @@ icons = true
 rail = true                                  # left rail with result types and modes
 previews = true
 alt_release = true
-home = true                                  # start screen: tiles, fresh codes, recent
+home = true                                  # start screen: tiles, fresh codes, apps
 start_windows = true
 start_apps = 24
 clip_paste = "shift-enter"                   # "enter", "shift-enter" or "off" (Linux)
@@ -67,9 +67,9 @@ hide_windows = []                            # window classes to leave out, e.g.
 | `alt_release` | on/off | releasing Alt switches windows |
 | `tray` | on/off | tray icon while the server runs (menu bar on macOS), menu with open, settings, reload, quit |
 | `clip_paste` | text | Linux: how `clip` pastes into the previous window: `shift-enter` (default), `enter` or `off` (copy only) |
-| `home` | on/off | the start screen as Home: pinned tiles, items from `@zunder.home` plugins, recent launches (see [usage](usage.md#start-screen)); off gives the plain list |
+| `home` | on/off | the start screen as Home: pinned tiles, items from `@zunder.home` plugins, your apps (see [usage](usage.md#start-screen)); off gives the plain list |
 | `start_windows` | on/off | plain list: windows on the start screen |
-| `start_apps` | number | plain list: apps on the start screen |
+| `start_apps` | number | apps on the start screen, most used first |
 | `hide_windows` | list | window classes the switcher and search never show (`hyprctl clients` shows the class) |
 | `disabled` | list | section titles to hide: `Calculator`, `Time`, `Convert`, `Windows`, `Apps`, `System`, `Shell`, `Clipboard`, `History`, `Themes`, `Emoji`, `Files`, `Search`, `Other`, `Plugins` |
 
@@ -98,7 +98,7 @@ https://kagi.com/search?q={q}
 | `~/.config/zunder/binds.json` | global shortcuts, source of the Hyprland file |
 | `~/.config/hypr/zunder.lua` / `zunder.conf` | generated, don't edit |
 | `~/.local/share/zunder/history.json` | launch counts for ranking |
-| `~/.local/share/zunder/launches.jsonl` | full launch history |
+| `~/.local/share/zunder/launches.jsonl` | full launch history (never clipboard entries or copied text) |
 | `$XDG_RUNTIME_DIR/zunder.sock` | control socket |
 | `$XDG_RUNTIME_DIR/zunder-previews/` | window screenshots, cleared on reboot |
 | `~/.cache/zunder/rates.json` | exchange rates, refreshed every 12 hours |
@@ -165,7 +165,7 @@ Useful selectors:
 | `.heading`, `.heading-title` | section titles |
 | `list.results > row`, `.item`, `.marker`, `.glyph`, `.icon`, `.title`, `.sub`, `.hint` | result rows |
 | `.preview`, `.preview-title`, `.preview-meta` | the ALT+TAB preview |
-| `.home`, `.home-label`, `.home-tile`, `.home-code`, `.home-row`, `.foot` | the start screen: tiles, plugin items, recent rows, the modes strip (`.selected` marks the selection) |
+| `.home`, `.home-label`, `.home-tile`, `.home-code`, `.home-row`, `.foot` | the start screen: tiles, plugin items, rows (`.home-app` for the apps), the modes strip (`.selected` marks the selection) |
 | `.footer`, `.key`, `.desc` | the key hints at the bottom |
 | `window.zunder-settings`, `.side`, `.page`, `.setting` | the settings window |
 
