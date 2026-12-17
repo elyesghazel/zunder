@@ -2543,10 +2543,14 @@ fn home_code(item: &Item) -> gtk::Box {
     b.add_css_class("home-code");
     let glyph = label(&item.glyph, "home-code-glyph");
     glyph.set_valign(gtk::Align::Center);
-    let value = label(&home::grouped(&item.title), "home-code-value");
+    // not ellipsized: letter-spacing makes GTK measure it short and cut a 6-digit code;
+    // a long value is cut here instead
+    let mut text = home::grouped(&item.title);
+    if text.chars().count() > 24 {
+        text = text.chars().take(23).chain(['…']).collect();
+    }
+    let value = label(&text, "home-code-value");
     value.set_valign(gtk::Align::Center);
-    value.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    value.set_max_width_chars(24);
     let meta = [item.subtitle.as_str(), item.hint.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
     let meta = label(&meta, "home-code-meta");
     meta.set_valign(gtk::Align::Center);
