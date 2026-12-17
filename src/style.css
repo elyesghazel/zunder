@@ -146,7 +146,7 @@ row:selected .answer-hint { color: @muted; }
 
 /* ── home: the start screen ──────────── */
 .home       { padding: 2px 0 10px; }
-.home-label { color: @faint; font-size: 0.8em; padding: 12px 20px 6px; }
+.home-label { color: @faint; font-size: 0.8em; padding: 10px 20px 4px; }
 .home-tiles { padding: 0 20px; }
 .home-tile {
   background: @hover;
@@ -155,9 +155,9 @@ row:selected .answer-hint { color: @muted; }
 }
 .home-tile:hover    { border-color: @faint; }
 .home-tile.selected { background: @sel; border-color: @accent; }
-.home-tile-body     { padding: 14px 8px 10px; }
+.home-tile-body     { padding: 10px 8px 8px; }
 .home-tile-glyph    { color: @muted; font-size: 1.6em; }
-.home-tile-name     { color: @fg; font-size: 0.9em; margin-top: 7px; }
+.home-tile-name     { color: @fg; font-size: 0.9em; margin-top: 5px; }
 .home-tile.selected .home-tile-name { font-weight: 600; }
 .home-num           { color: @faint; font-size: 0.75em; margin: 4px 7px; }
 .home-tile.selected .home-num { color: @accent; }
@@ -179,6 +179,9 @@ row:selected .answer-hint { color: @muted; }
 .home-code.selected .home-code-key { color: @fg; }
 
 .home-row          { min-height: 30px; padding-right: 20px; padding-left: 14px; }
+/* the apps list: tight rows, so most of them fit without scrolling */
+.home-app          { min-height: 26px; }
+.home-app .hint    { font-size: 0.8em; }
 .home-row:hover    { background: @hover; }
 .home-row.selected { background: @sel; }
 .home-row.selected .marker { color: @accent; }

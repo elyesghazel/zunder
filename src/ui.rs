@@ -2300,7 +2300,7 @@ impl Ui {
     }
 }
 
-/// Home, the start screen: pinned tiles, what home plugins just found, the newest launches,
+/// Home, the start screen: pinned tiles, what home plugins just found, the apps,
 /// and a strip of modes at the bottom. Typing switches to the results.
 impl Ui {
     /// The home plugins zunder asks on every open: search mode only, a command would run.
@@ -2337,11 +2337,8 @@ impl Ui {
         self.bars.set_visible_child_name("foot");
         let (model, codes, previous) = {
             let s = self.state.borrow();
-            let t = std::time::Instant::now();
-            let launches = store::recent_launches();
-            timing("  launch log", t);
             let previous = s.items.get(s.selected).filter(|_| s.home).map(|i| i.id.clone());
-            (home::build(&s.home_sections, launches, now.timestamp()), s.home_codes.clone(), previous)
+            (home::build(&s.home_sections), s.home_codes.clone(), previous)
         };
         let modes = self.home_modes();
         let key = format!("{model:?}|{codes:?}|{modes:?}");
@@ -2400,13 +2397,14 @@ impl Ui {
                 add(item, row.upcast(), &section.title, &mut items);
             }
         }
-        if !model.recent.is_empty() {
-            self.home_box.append(&label("recent", "home-label"));
-            for item in model.recent {
+        if !model.apps.is_empty() {
+            self.home_box.append(&label("apps", "home-label"));
+            for item in model.apps {
                 let (row, _) = item_box(&item);
                 row.add_css_class("home-row");
+                row.add_css_class("home-app");
                 self.home_box.append(&row);
-                add(item, row.upcast(), "Recent", &mut items);
+                add(item, row.upcast(), "Apps", &mut items);
             }
         }
         clear(&self.foot);
