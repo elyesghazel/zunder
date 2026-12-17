@@ -232,6 +232,8 @@ pub fn run(initial: Option<&'static str>) -> ExitCode {
     }
     crate::sync::spawn();
     crate::providers::clipboard::watch();
+    // 0.8.0 logged clipboard entries in plain text: take them out of the launch log
+    std::thread::spawn(store::scrub_launches);
     let app = gtk::Application::builder()
         .application_id("dev.zunder.Zunder")
         .flags(gtk::gio::ApplicationFlags::NON_UNIQUE)
@@ -1653,10 +1655,11 @@ impl Ui {
                 let mut st = self.state.borrow_mut();
                 st.engine.history.bump(&item.id);
                 // clipboard entries can hold anything: their queries are not worth keeping
-                if !item.id.starts_with("clip") {
+                if !item.id.starts_with("clip") && !crate::providers::clipboard::is_clip(&item) {
                     st.engine.picks.record(&query, &item.id);
                 }
             }
+            // refuses clips, copies and id-less items itself (see `store::loggable`)
             store::log_launch(&item);
         }
         // run after the surface is gone so focus lands where the action puts it

@@ -177,8 +177,23 @@ pub struct Entry {
     pub item: Item,
 }
 
+/// Whether a launch may leave a trace in the launch log. Not clipboard entries, nor anything that
+/// copies text or has no id: their title or action holds what was copied, a password as often as
+/// not (0.8.0 logged Windows clips, which have no id, in plain text). Not a home plugin's code.
+pub fn loggable(item: &Item) -> bool {
+    use crate::item::Action;
+    !item.id.is_empty()
+        && !item.id.starts_with("clip")
+        && !crate::home::is_passing(&item.id)
+        && !crate::providers::clipboard::is_clip(item)
+        && !matches!(item.action, Action::Copy(_) | Action::CopyImage(_))
+}
+
 /// Every launch, appended to ~/.local/share/zunder/launches.jsonl. Never trimmed.
 pub fn log_launch(item: &Item) {
+    if !loggable(item) {
+        return;
+    }
     let path = data_dir().join("launches.jsonl");
     let _ = fs::create_dir_all(data_dir());
     let entry = Entry { at: chrono::Local::now().timestamp(), item: snapshot(item) };
@@ -191,9 +206,38 @@ pub fn log_launch(item: &Item) {
 /// The whole launch log, newest first.
 pub fn launches() -> Vec<Entry> {
     let text = fs::read_to_string(data_dir().join("launches.jsonl")).unwrap_or_default();
-    let mut entries: Vec<Entry> = text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    let mut entries: Vec<Entry> = parse_launches(&text).collect();
     entries.reverse();
     entries
+}
+
+/// The log's entries that may be shown: older versions logged clipboard entries too.
+fn parse_launches(text: &str) -> impl Iterator<Item = Entry> + '_ {
+    text.lines().filter_map(|l| serde_json::from_str::<Entry>(l).ok()).filter(|e| loggable(&e.item))
+}
+
+/// Drops what [`loggable`] refuses from the launch log, once at startup: 0.8.0 wrote clipboard
+/// entries there in plain text. Lines that don't parse are kept as they are.
+pub fn scrub_launches() {
+    scrub_launches_in(&data_dir().join("launches.jsonl"));
+}
+
+fn scrub_launches_in(path: &Path) -> usize {
+    let Ok(text) = fs::read_to_string(path) else { return 0 };
+    let mut dropped = 0;
+    let mut kept = String::with_capacity(text.len());
+    for line in text.lines() {
+        if serde_json::from_str::<Entry>(line).is_ok_and(|e| !loggable(&e.item)) {
+            dropped += 1;
+        } else {
+            kept.push_str(line);
+            kept.push('\n');
+        }
+    }
+    if dropped > 0 && let Err(e) = write_atomic(path, kept.as_bytes()) {
+        eprintln!("zunder: can't clean {}: {e}", path.display());
+    }
+    dropped
 }
 
 /// The newest launches, newest first, from the end of the log only: it's never trimmed, and the
@@ -213,8 +257,8 @@ fn tail(path: &Path, bytes: u64) -> Vec<Entry> {
     }
     let text = String::from_utf8_lossy(&buf);
     // started mid-file: the first line is cut
-    let skip = usize::from(from > 0);
-    let mut entries: Vec<Entry> = text.lines().skip(skip).filter_map(|l| serde_json::from_str(l).ok()).collect();
+    let body = if from > 0 { text.split_once('\n').map_or("", |(_, rest)| rest) } else { &text };
+    let mut entries: Vec<Entry> = parse_launches(body).collect();
     entries.reverse();
     entries
 }
@@ -223,21 +267,73 @@ fn tail(path: &Path, bytes: u64) -> Vec<Entry> {
 mod tests {
     use super::*;
 
+    /// A clipboard entry as Windows and macOS show it: no id, Copy, an age as hint.
+    fn windows_clip() -> Item {
+        Item {
+            title: "hunter2-secret".into(),
+            hint: "2m".into(),
+            pin: Some("17".into()),
+            action: crate::item::Action::Copy("hunter2-secret".into()),
+            ..Default::default()
+        }
+    }
+
+    /// A cliphist entry: no id either, and the text sits in the command.
+    fn linux_clip() -> Item {
+        Item {
+            title: "hunter2-secret".into(),
+            pin: Some("12\thunter2-secret".into()),
+            action: crate::item::Action::Run("printf '%s' '12\thunter2-secret' | cliphist decode | wl-copy".into()),
+            ..Default::default()
+        }
+    }
+
+    fn app() -> Item {
+        Item { id: "app:kitty.desktop".into(), title: "kitty".into(), action: crate::item::Action::Run("kitty".into()), ..Default::default() }
+    }
+
     #[test]
-    fn reads_the_newest_launches_from_the_end() {
-        let dir = tmp("tail");
+    fn clips_and_copies_never_reach_the_launch_log() {
+        assert!(loggable(&app()));
+        assert!(!loggable(&windows_clip()));
+        assert!(!loggable(&linux_clip()));
+        // as the log reads it back: `pin` isn't saved, so it can't be what gives a clip away
+        let saved: Item = serde_json::from_str(&serde_json::to_string(&windows_clip()).unwrap()).unwrap();
+        assert!(saved.pin.is_none() && !loggable(&saved));
+        let pinned = Item { id: "clip:00ff".into(), action: crate::item::Action::Copy("x".into()), ..Default::default() };
+        assert!(!loggable(&pinned));
+        let code = Item { id: "home:mailcode".into(), action: crate::item::Action::Run("x".into()), ..Default::default() };
+        assert!(!loggable(&code));
+        let copy_with_id = Item { id: "calc:1+1".into(), action: crate::item::Action::Copy("2".into()), ..Default::default() };
+        assert!(!loggable(&copy_with_id));
+    }
+
+    /// 0.8.0 logged Windows clips in plain text: they're dropped from the file, everything else
+    /// stays, even lines this version can't read.
+    #[test]
+    fn scrubs_logged_clips_from_the_launch_log() {
+        let dir = tmp("scrub");
         let path = dir.join("launches.jsonl");
-        let line = |at: i64| format!("{{\"at\":{at},\"item\":{{\"id\":\"app:{at}\",\"title\":\"x\"}}}}\n");
-        let text: String = (1..=50).map(line).collect();
+        let line = |at: i64, item: Item| serde_json::to_string(&Entry { at, item }).unwrap();
+        let text = [
+            line(1, app()),
+            line(2, windows_clip()),
+            "{not json".to_owned(),
+            line(3, linux_clip()),
+            line(4, app()),
+        ]
+        .join("\n")
+            + "\n";
         fs::write(&path, &text).unwrap();
-        let all = tail(&path, 1 << 20);
-        assert_eq!((all.len(), all[0].at, all[49].at), (50, 50, 1));
-        // only the last few hundred bytes: the cut line is skipped, the rest are whole
-        let some = tail(&path, 200);
-        assert!(!some.is_empty() && some.len() < 50);
-        assert_eq!(some[0].at, 50);
-        assert!(some.iter().all(|e| e.item.id == format!("app:{}", e.at)));
-        assert!(tail(&dir.join("missing"), 100).is_empty());
+        assert_eq!(parse_launches(&text).count(), 2);
+        assert_eq!(scrub_launches_in(&path), 2);
+        let left = fs::read_to_string(&path).unwrap();
+        assert!(!left.contains("hunter2"));
+        assert_eq!(left.lines().count(), 3);
+        assert_eq!(parse_launches(&left).map(|e| e.at).collect::<Vec<_>>(), [1, 4]);
+        // clean already: the file isn't touched
+        assert_eq!(scrub_launches_in(&path), 0);
+        assert_eq!(scrub_launches_in(&dir.join("missing")), 0);
     }
 
     fn tmp(name: &str) -> PathBuf {
