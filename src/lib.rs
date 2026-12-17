@@ -11,6 +11,7 @@ pub mod clips;
 pub mod config;
 pub mod engine;
 pub mod history;
+pub mod home;
 pub mod import;
 pub mod ipc;
 pub mod item;

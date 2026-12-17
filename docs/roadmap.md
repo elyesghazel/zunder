@@ -62,6 +62,13 @@ Enter) faster; zunder isn't trying to be a Raycast clone.
 - [x] global shortcuts on macOS
 - [x] clipboard history on both (ALT+TAB stays Linux-only: both systems have their own)
 
+**Next: Home start screen**
+- [x] pinned tiles (favorites, or the most used apps), `Alt+1…5`
+- [x] `@zunder.home` plugins put one item on the start screen, in the background (fresh mail
+      login codes from the `code` plugin); never synced or logged
+- [x] recent launches, date and time in the prompt, the modes along the bottom
+- [x] sharper panel corners (3 px)
+
 **Later**
 - [ ] Raycast extension bridge (optional)
 - [ ] AUR, winget and Homebrew packages

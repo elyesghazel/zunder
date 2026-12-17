@@ -8,7 +8,7 @@
 | **Overview** | SUPER+TAB: every window grouped by workspace; close, move and minimize from the keyboard |
 | **Actions** | `Ctrl+K` on any result: everything besides Enter, like open folder, copy path, close window |
 | **App launcher** | every `.desktop` app (flatpak too), fuzzy matched on name, keywords and binary |
-| **Start screen** | favorites, open windows, your most used apps, suggestions so it's never empty |
+| **Start screen** | Home: your favorites as tiles (`Alt+1…5`), a login code that just came in, what you launched last, and the modes |
 | **Favorites** | `Ctrl+F` pins any result to the start screen |
 | **Global shortcuts** | `Ctrl+B` gives any result a system-wide shortcut |
 | **Launch history** | `history`: everything you ever ran, searchable, never cleared |
@@ -43,6 +43,8 @@
 | `Ctrl+F` | add to or remove from favorites |
 | `Ctrl+B` | give the selected result a global shortcut |
 | `Ctrl+,` | open the settings window (`Ctrl+.` works too) |
+| `Alt+1…5` | on the start screen: open that pinned tile |
+| `←` `→` | on the start screen: move between the pinned tiles (`↓` leaves the row, `↑` comes back to the same tile) |
 | `Alt+↓` `Alt+↑` | show only the next or previous result type in the side rail (Windows, Apps, Files…), back to All at the end |
 | `Esc` or click outside | close |
 
@@ -74,7 +76,7 @@ zunder --version
 
 | Type | You get |
 |------|---------|
-| nothing | favorites, open windows, recent and suggested apps |
+| nothing | Home: pinned tiles, codes that just came in, recent launches |
 | `firefox` | fuzzy search over windows, apps, commands and plugins |
 | `2^10/3`, `sqrt(2)*pi` | calculator |
 | `5 km in mi`, `30c`, `100 usd in chf` | unit and currency conversion |
@@ -173,14 +175,26 @@ ready, you see the one from last time, or the app icon if there is none yet.
 
 ## Start screen
 
-With an empty query you get:
+With an empty query you get Home, top to bottom:
 
-1. **Favorites**, in the order you added them
-2. **Windows**, most recent first
-3. **Apps**: the ones you launch most, topped up with suggestions (browsers, terminals, file
-   managers, editors, chat apps) so it isn't empty on day one
+1. **pinned**: up to five tiles, your first five favorites in the order you added them. With no
+   favorites, your most used apps. `Alt+1…5` opens one straight away; a bare number would start a
+   calculation, so it needs Alt.
+2. **just arrived**: what a plugin with the `@zunder.home` header has for you right now, e.g. a
+   login code that came in by mail a minute ago. Enter copies it. The row is only there when a
+   plugin has something; it fills in a moment after zunder opens, opening never waits for it.
+   Items here leave no trace: no launch history, no favorites, no shortcuts. See
+   [plugins](plugins.md#start-screen).
+3. **recent**: what you launched last from zunder, newest first, with how long ago. On a fresh
+   install, suggested apps (browsers, terminals, file managers, editors, chat apps).
+4. Notices like "zunder 0.9 is out" get their own row above recent.
 
-All three can be turned off or resized in the settings.
+The prompt shows the date and time, and the bottom strip names the modes (`clip`, `f`, the
+home plugins' prefixes, `:`, `>`); click one to type it. As soon as you type, the results take
+over with the side rail and the action bar.
+
+Settings → Start screen → Home off gives the plain list instead: favorites, open windows
+(`start_windows`) and apps (`start_apps`). The first-run screen is always the plain list.
 
 ## Favorites
 

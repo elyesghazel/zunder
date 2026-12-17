@@ -10,6 +10,7 @@
 //!     # @zunder.setting token "GitHub token"   a value set in Settings → Plugins, passed
 //!                                              to the script as $ZUNDER_TOKEN
 //!     # @zunder.private                favorites and keybinds on its results never sync
+//!     # @zunder.home                   may put one item on the start screen (see `home`)
 //!
 //! search:  called as `script <query>`; each stdout line is a result, either plain text
 //!          (Enter copies it) or JSON: {"title", "subtitle", "hint", "glyph", "action": {"open": "…"}}
@@ -46,6 +47,8 @@ pub struct Plugin {
     pub settings: Vec<PluginSetting>,
     /// `@zunder.private`: its favorites and keybinds stay on this machine.
     pub private: bool,
+    /// `@zunder.home`: asked for a start-screen item on every open (see `home`).
+    pub home: bool,
 }
 
 /// A value the user fills in for a plugin, stored in `[plugins.<file stem>]` in config.toml.
@@ -286,6 +289,28 @@ struct Line {
 const BATCH_LINES: usize = 20;
 const BATCH_WAIT: Duration = Duration::from_millis(50);
 
+/// A `@zunder.home` plugin's start-screen item: the script runs with an empty query and
+/// `ZUNDER_HOME=1`, and its first line with an action counts. Error lines and plain failures
+/// give nothing, the start screen stays quiet. Not stopped when zunder closes, only after
+/// `limit`, so a slow fetch still finishes for the next open.
+pub fn home_item(plugin: &Plugin, limit: Duration) -> Option<Item> {
+    use std::sync::{Arc, Mutex};
+    let call = Call { plugin: plugin.clone(), arg: String::new() };
+    let sent: Arc<Mutex<Vec<Item>>> = Arc::default();
+    let start = Instant::now();
+    let sink = {
+        let sent = sent.clone();
+        Sink::new(move |items| sent.lock().unwrap_or_else(|e| e.into_inner()).extend(items), move || start.elapsed() > limit)
+    };
+    let mut env = env(&plugin.path);
+    env.push(("ZUNDER_HOME".into(), "1".into()));
+    let rest = call.run_with(&sink, env);
+    let mut items = std::mem::take(&mut *sent.lock().unwrap_or_else(|e| e.into_inner()));
+    items.extend(rest);
+    let item = items.into_iter().find(|i| i.action != Action::None)?;
+    Some(Item { id: format!("{}{}", crate::home::ID_PREFIX, plugin.name), ..item })
+}
+
 impl Call {
     /// Run the script (blocking; call from a worker thread). Lines go to `sink` in batches as
     /// they're printed; the script is killed as soon as the query changes.
@@ -468,7 +493,7 @@ fn read_plugin(path: PathBuf) -> Option<Plugin> {
     let stem = path.file_stem()?.to_string_lossy().into_owned();
     let mut head = Vec::new();
     fs::File::open(&path).ok()?.take(4096).read_to_end(&mut head).ok()?;
-    let mut p = Plugin { name: stem.clone(), prefix: stem, glyph: "\u{f12e}".into(), command: false, color: None, path, settings: Vec::new(), private: false };
+    let mut p = Plugin { name: stem.clone(), prefix: stem, glyph: "\u{f12e}".into(), command: false, color: None, path, settings: Vec::new(), private: false, home: false };
     for line in String::from_utf8_lossy(&head).lines().take(30) {
         let Some((_, rest)) = line.split_once("@zunder.") else { continue };
         let (key, value) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
@@ -480,6 +505,7 @@ fn read_plugin(path: PathBuf) -> Option<Plugin> {
             "mode" => p.command = value == "command",
             "color" => p.color = Some(value),
             "private" => p.private = true,
+            "home" => p.home = true,
             "setting" => p.settings.extend(parse_setting(&value)),
             _ => {}
         }
@@ -499,7 +525,7 @@ mod tests {
         let path = dir.join(name);
         fs::write(&path, script).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-        let plugin = Plugin { name: "t".into(), prefix: "t".into(), glyph: String::new(), command: false, color: None, path, settings: Vec::new(), private: false };
+        let plugin = Plugin { name: "t".into(), prefix: "t".into(), glyph: String::new(), command: false, color: None, path, settings: Vec::new(), private: false, home: false };
         Call { plugin, arg: "q".into() }
     }
 
@@ -525,6 +551,22 @@ mod tests {
         let sink = Sink::new(|_| {}, move || start.elapsed() > Duration::from_millis(200));
         assert!(call.run(&sink).is_empty());
         assert!(start.elapsed() < Duration::from_secs(2), "took {:?}", start.elapsed());
+    }
+
+    /// The start screen asks with `ZUNDER_HOME=1`; the first line with an action counts, under
+    /// an id that marks it as passing. A failing script gives nothing, not an error row.
+    #[cfg(unix)]
+    #[test]
+    fn home_item_is_the_first_line_with_an_action() {
+        let script = "#!/bin/sh\n[ \"$ZUNDER_HOME\" = 1 ] || exit 1\necho '{\"title\": \"no action\"}'\necho '{\"title\": \"482913\", \"hint\": \"1m ago\", \"action\": {\"copy\": \"482913\"}}'\necho second\n";
+        let plugin = call("home", script).plugin;
+        let item = home_item(&plugin, Duration::from_secs(5)).unwrap();
+        assert_eq!((item.id.as_str(), item.title.as_str(), item.hint.as_str()), ("home:t", "482913", "1m ago"));
+        assert_eq!(item.action, Action::Copy("482913".into()));
+        let failing = call("home-fail", "#!/bin/sh\necho broken >&2\nexit 1\n").plugin;
+        assert!(home_item(&failing, Duration::from_secs(5)).is_none());
+        let quiet = call("home-quiet", "#!/bin/sh\nexit 0\n").plugin;
+        assert!(home_item(&quiet, Duration::from_secs(5)).is_none());
     }
 
     #[cfg(unix)]
@@ -574,6 +616,7 @@ mod tests {
             path: path.clone(),
             settings: Vec::new(),
             private: false,
+            home: false,
         };
         let mut values = std::collections::BTreeMap::new();
         values.insert("greeting".to_owned(), "hoi".to_owned());

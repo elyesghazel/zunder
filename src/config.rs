@@ -35,6 +35,9 @@ pub struct Config {
     pub previews: bool,
     /// Releasing Alt switches to the selected window.
     pub alt_release: bool,
+    /// The start screen as Home: pinned tiles, plugin items like fresh login codes, recent
+    /// launches. Off shows the plain list (windows and apps, see the next two).
+    pub home: bool,
     /// Open windows on the start screen.
     pub start_windows: bool,
     /// How many apps the start screen shows.
@@ -82,6 +85,7 @@ impl Default for Config {
             rail: true,
             previews: true,
             alt_release: true,
+            home: true,
             start_windows: true,
             start_apps: 24,
             disabled: Vec::new(),
@@ -165,8 +169,9 @@ pub struct Setting {
 pub const SETTINGS: &[Setting] = &[
     Setting { key: "alt_release", group: "Switcher", title: "Release Alt to switch", help: "ALT+TAB switches when you let go of Alt" },
     Setting { key: "previews", group: "Switcher", title: "Window previews", help: "window screenshots in the ALT+TAB grid" },
-    Setting { key: "start_windows", group: "Start screen", title: "Show open windows", help: "list open windows when the query is empty" },
-    Setting { key: "start_apps", group: "Start screen", title: "Apps shown", help: "recent and suggested apps when the query is empty" },
+    Setting { key: "home", group: "Start screen", title: "Home", help: "pinned tiles, fresh codes and recent launches; off shows the plain list below" },
+    Setting { key: "start_windows", group: "Start screen", title: "Show open windows", help: "plain list: open windows when the query is empty" },
+    Setting { key: "start_apps", group: "Start screen", title: "Apps shown", help: "plain list: recent and suggested apps when the query is empty" },
     Setting { key: "icons", group: "Appearance", title: "App icons", help: "colored icons instead of glyphs" },
     Setting { key: "rail", group: "Appearance", title: "Side rail", help: "result types with counts and the modes on the left of the launcher" },
     Setting { key: "font", group: "Appearance", title: "Font", help: "any installed font, Nerd Fonts show the glyphs" },

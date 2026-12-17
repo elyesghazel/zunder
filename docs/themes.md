@@ -35,7 +35,7 @@ built-in's name replaces that built-in. Colors you leave out stay graphite.
 | `faint` | subtitles, placeholder, glyphs |
 | `ghost` | borders, separators, row markers |
 | `accent` | prompt, section titles, selection |
-| `green` | not used by the built-in CSS, there for your own rules |
+| `green` | items plugins put on the start screen, like a login code |
 | `sel` / `hover` | selected / hovered row |
 
 The `accent` setting wins over the theme's accent. For anything beyond colors,

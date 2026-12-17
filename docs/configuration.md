@@ -9,7 +9,7 @@ straight on a page. Changes are saved right away and most apply immediately.
 |------|--------------|
 | General | terminal, web search engine, update check, tray icon, currency |
 | Switcher | release Alt to switch, window previews |
-| Start screen | show windows, number of apps |
+| Start screen | Home on or off; for the plain list: show windows, number of apps |
 | Appearance | icons, side rail, font, font size, theme, accent, backdrop dim, width, height |
 | Providers | turn sections like Other, System or Clipboard on and off |
 | Favorites | everything you pinned, with remove buttons |
@@ -41,6 +41,7 @@ icons = true
 rail = true                                  # left rail with result types and modes
 previews = true
 alt_release = true
+home = true                                  # start screen: tiles, fresh codes, recent
 start_windows = true
 start_apps = 24
 clip_paste = "shift-enter"                   # "enter", "shift-enter" or "off" (Linux)
@@ -66,8 +67,9 @@ hide_windows = []                            # window classes to leave out, e.g.
 | `alt_release` | on/off | releasing Alt switches windows |
 | `tray` | on/off | tray icon while the server runs (menu bar on macOS), menu with open, settings, reload, quit |
 | `clip_paste` | text | Linux: how `clip` pastes into the previous window: `shift-enter` (default), `enter` or `off` (copy only) |
-| `start_windows` | on/off | windows on the start screen |
-| `start_apps` | number | apps on the start screen |
+| `home` | on/off | the start screen as Home: pinned tiles, items from `@zunder.home` plugins, recent launches (see [usage](usage.md#start-screen)); off gives the plain list |
+| `start_windows` | on/off | plain list: windows on the start screen |
+| `start_apps` | number | plain list: apps on the start screen |
 | `hide_windows` | list | window classes the switcher and search never show (`hyprctl clients` shows the class) |
 | `disabled` | list | section titles to hide: `Calculator`, `Time`, `Convert`, `Windows`, `Apps`, `System`, `Shell`, `Clipboard`, `History`, `Themes`, `Emoji`, `Files`, `Search`, `Other`, `Plugins` |
 
@@ -150,6 +152,7 @@ Colors are GTK named colors:
 | `faint` | subtitles, placeholders, glyphs |
 | `ghost` | borders, separators, row markers |
 | `accent` | prompt, section titles, selection |
+| `green` | start-screen items from plugins (login codes) |
 | `sel` / `hover` | selected / hovered rows |
 
 Useful selectors:
@@ -162,10 +165,11 @@ Useful selectors:
 | `.heading`, `.heading-title` | section titles |
 | `list.results > row`, `.item`, `.marker`, `.glyph`, `.icon`, `.title`, `.sub`, `.hint` | result rows |
 | `.preview`, `.preview-title`, `.preview-meta` | the ALT+TAB preview |
+| `.home`, `.home-label`, `.home-tile`, `.home-code`, `.home-row`, `.foot` | the start screen: tiles, plugin items, recent rows, the modes strip (`.selected` marks the selection) |
 | `.footer`, `.key`, `.desc` | the key hints at the bottom |
 | `window.zunder-settings`, `.side`, `.page`, `.setting` | the settings window |
 
-Example: rounder panel, no footer, bigger rows.
+Example: rounder panel (the default is 3 px), no footer, bigger rows.
 
 ```css
 .panel  { border-radius: 16px; }

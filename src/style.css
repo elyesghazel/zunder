@@ -13,7 +13,7 @@
   background: @bg;
   color: @fg;
   border: 1px solid @ghost;
-  border-radius: 12px;
+  border-radius: 3px;
   padding: 0;
   /* "…NF" is the same font's name on Windows */
   font-family: "JetBrainsMono Nerd Font", "JetBrainsMono NF", monospace;
@@ -143,6 +143,55 @@ row:selected .answer-hint { color: @muted; }
 .act.primary  { color: @fg; }
 .act.primary .act-verb { font-weight: 600; }
 .bar-sep      { margin: 5px 6px; }
+
+/* ── home: the start screen ──────────── */
+.home       { padding: 2px 0 10px; }
+.home-label { color: @faint; font-size: 0.8em; padding: 12px 20px 6px; }
+.home-tiles { padding: 0 20px; }
+.home-tile {
+  background: @hover;
+  border: 1px solid @ghost;
+  border-radius: 3px;
+}
+.home-tile:hover    { border-color: @faint; }
+.home-tile.selected { background: @sel; border-color: @accent; }
+.home-tile-body     { padding: 14px 8px 10px; }
+.home-tile-glyph    { color: @muted; font-size: 1.6em; }
+.home-tile-name     { color: @fg; font-size: 0.9em; margin-top: 7px; }
+.home-tile.selected .home-tile-name { font-weight: 600; }
+.home-num           { color: @faint; font-size: 0.75em; margin: 4px 7px; }
+.home-tile.selected .home-num { color: @accent; }
+
+/* a plugin's item, e.g. a login code that just came in */
+.home-code {
+  margin: 0 20px 4px;
+  padding: 8px 14px 8px 12px;
+  border-left: 3px solid @green;
+  border-radius: 0 3px 3px 0;
+  background: alpha(@green, 0.07);
+}
+.home-code:hover    { background: alpha(@green, 0.12); }
+.home-code.selected { background: alpha(@green, 0.18); }
+.home-code-glyph { color: @green; margin-right: 12px; }
+.home-code-value { color: @green; font-size: 1.45em; font-weight: bold; letter-spacing: 2px; margin-right: 16px; }
+.home-code-meta  { color: @muted; font-size: 0.88em; }
+.home-code-key   { color: @faint; font-size: 0.85em; margin-left: 12px; }
+.home-code.selected .home-code-key { color: @fg; }
+
+.home-row          { min-height: 30px; padding-right: 20px; padding-left: 14px; }
+.home-row:hover    { background: @hover; }
+.home-row.selected { background: @sel; }
+.home-row.selected .marker { color: @accent; }
+.home-row.selected .title  { font-weight: 600; }
+.home-row.selected .sub,
+.home-row.selected .hint   { color: @muted; }
+
+/* the modes, where the action bar is once you type */
+.foot      { padding: 8px 20px; }
+.foot-mode { margin-right: 20px; padding: 3px 0; }
+.foot-key  { color: @accent; font-weight: bold; margin-right: 7px; }
+.foot-name { color: @faint; font-size: 0.92em; }
+.foot-mode:hover .foot-name { color: @muted; }
 
 /* ── window preview (ALT+TAB) ─────────── */
 .preview       { border-left: 1px solid @ghost; padding: 14px 18px 14px; }
