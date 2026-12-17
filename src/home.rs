@@ -1,21 +1,17 @@
 //! The start screen ("Home"): pinned tiles, what `@zunder.home` plugins just found, and the
-//! newest launches. Only the data side lives here; `ui.rs` draws it.
+//! apps. Only the data side lives here; `ui.rs` draws it.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use chrono::{Local, TimeZone};
-
 use crate::engine::Section;
-use crate::item::{Action, Item};
+use crate::item::Item;
 use crate::providers::plugins::Plugin;
-use crate::store::Entry;
 
 /// Ids of plugin items on the start screen. They are passing things like login codes: never
 /// written to the history, the launch log or favorites (which sync), and no keybinds.
 pub const ID_PREFIX: &str = "home:";
 pub const MAX_PINNED: usize = 5;
-const MAX_RECENT: usize = 8;
 /// How long a home plugin may take. It isn't stopped when zunder closes, so a slow fetch (mail
 /// over IMAP) still lands, and the next open shows it at once.
 const RUN_LIMIT: Duration = Duration::from_secs(20);
@@ -36,44 +32,25 @@ pub struct Home {
     pub pinned: Vec<Item>,
     /// Sections that aren't apps, windows or favorites, e.g. "zunder 0.9 is out".
     pub notices: Vec<Section>,
-    pub recent: Vec<Item>,
+    /// The empty query's apps, most used first (`start_apps` of them), minus the tiles.
+    pub apps: Vec<Item>,
 }
 
-/// The start screen from the empty query's `sections` and the launch log (newest first).
-/// Pinned are the favorites, or the most used apps when there are none; recent are the newest
-/// launches not pinned already, or more apps on a fresh install.
-pub fn build(sections: &[Section], launches: Vec<Entry>, now: i64) -> Home {
+/// The start screen from the empty query's `sections`. Pinned are the favorites, or the most
+/// used apps when there are none; the apps list holds the rest of the apps.
+pub fn build(sections: &[Section]) -> Home {
     let section = |title: &str| sections.iter().find(|s| s.title == title).map(|s| s.items.as_slice()).unwrap_or_default();
     let favorites: Vec<Item> = section("Favorites").iter().filter(|i| !is_clip(i)).take(MAX_PINNED).cloned().collect();
-    let apps = section("Apps");
-    let pinned = if favorites.is_empty() { apps.iter().take(MAX_PINNED).cloned().collect() } else { favorites };
+    let all_apps = section("Apps");
+    let pinned: Vec<Item> = if favorites.is_empty() { all_apps.iter().take(MAX_PINNED).cloned().collect() } else { favorites };
     let notices = sections
         .iter()
         .filter(|s| !matches!(s.title.as_str(), "Favorites" | "Apps" | "Windows") && !s.items.is_empty())
         .cloned()
         .collect();
-
-    let mut seen: Vec<String> = pinned.iter().map(key).collect();
-    let mut recent = Vec::new();
-    for Entry { at, item } in launches {
-        if recent.len() >= MAX_RECENT {
-            break;
-        }
-        // a window may be gone by now, and clips are private
-        if is_clip(&item) || matches!(item.action, Action::Focus(_) | Action::Window { .. } | Action::None) {
-            continue;
-        }
-        let k = key(&item);
-        if seen.contains(&k) {
-            continue;
-        }
-        seen.push(k);
-        recent.push(Item { hint: ago(at, now), ..item });
-    }
-    if recent.is_empty() {
-        recent = apps.iter().filter(|a| !seen.contains(&key(a))).take(MAX_RECENT).cloned().collect();
-    }
-    Home { pinned, notices, recent }
+    let tiles: Vec<String> = pinned.iter().map(key).collect();
+    let apps = all_apps.iter().filter(|a| !tiles.contains(&key(a))).cloned().collect();
+    Home { pinned, notices, apps }
 }
 
 fn key(item: &Item) -> String {
@@ -82,22 +59,6 @@ fn key(item: &Item) -> String {
 
 fn is_clip(item: &Item) -> bool {
     crate::providers::clipboard::is_clip(item) || item.id.starts_with("clip")
-}
-
-/// `now`, `5m ago`, `3h ago`, `yesterday`, `4d ago`, then the date.
-pub fn ago(at: i64, now: i64) -> String {
-    let s = (now - at).max(0);
-    let Some(then) = Local.timestamp_opt(at, 0).single() else { return String::new() };
-    let Some(today) = Local.timestamp_opt(now, 0).single() else { return String::new() };
-    let days = (today.date_naive() - then.date_naive()).num_days();
-    match s {
-        0..60 => "now".into(),
-        60..3600 => format!("{}m ago", s / 60),
-        _ if days == 0 => format!("{}h ago", s / 3600),
-        _ if days == 1 => "yesterday".into(),
-        _ if days < 7 => format!("{days}d ago"),
-        _ => then.format("%-d %b").to_string(),
-    }
 }
 
 /// `482913` → `482 913`, so a code reads at a glance. Display only: Enter copies the original.
@@ -168,6 +129,7 @@ pub fn refresh(plugins: Vec<Plugin>, done: impl FnOnce(Vec<Item>) + Send + 'stat
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::item::Action;
 
     fn item(id: &str) -> Item {
         Item { id: id.into(), title: id.into(), action: Action::Run("x".into()), ..Default::default() }
@@ -177,56 +139,37 @@ mod tests {
         Section { title: title.into(), items: ids.iter().map(|i| item(i)).collect(), busy: false }
     }
 
-    fn launch(at: i64, id: &str) -> Entry {
-        Entry { at, item: item(id) }
+    fn ids(items: &[Item]) -> Vec<&str> {
+        items.iter().map(|i| i.id.as_str()).collect()
     }
 
     #[test]
     fn pins_favorites_or_else_the_top_apps() {
         let apps = section("Apps", &["app:a", "app:b", "app:c", "app:d", "app:e", "app:f"]);
         let favs = section("Favorites", &["clip:00ff", "app:z", "cmd:theme"]);
-        let home = build(&[favs, apps.clone()], Vec::new(), 0);
+        let home = build(&[favs, apps.clone()]);
         // pinned clips are clipboard content, not a tile
-        assert_eq!(home.pinned.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["app:z", "cmd:theme"]);
-        let home = build(&[apps], Vec::new(), 0);
-        assert_eq!(home.pinned.len(), MAX_PINNED);
-        assert_eq!(home.pinned[0].id, "app:a");
-        // nothing launched yet: the rest of the apps fill "recent"
-        assert_eq!(home.recent[0].id, "app:f");
+        assert_eq!(ids(&home.pinned), ["app:z", "cmd:theme"]);
+        let home = build(&[apps]);
+        assert_eq!(ids(&home.pinned), ["app:a", "app:b", "app:c", "app:d", "app:e"]);
+        // the top apps are tiles already: the list goes on from there
+        assert_eq!(ids(&home.apps), ["app:f"]);
     }
 
     #[test]
-    fn recent_is_the_newest_launches_once_each() {
-        let now = 1_000_000;
-        let favs = section("Favorites", &["app:pinned"]);
-        let mut window = launch(now - 5, "win");
-        window.item.action = Action::Focus("0x1".into());
-        let launches = vec![
-            launch(now - 30, "app:new"),
-            launch(now - 120, "app:pinned"),
-            window,
-            launch(now - 200, "clip:1234"),
-            launch(now - 4000, "app:new"),
-            launch(now - 7200, "app:old"),
-        ];
-        let home = build(&[favs], launches, now);
-        let got: Vec<(&str, &str)> = home.recent.iter().map(|i| (i.id.as_str(), i.hint.as_str())).collect();
-        assert_eq!(got, [("app:new", "now"), ("app:old", "2h ago")]);
+    fn lists_every_app_in_order_but_the_tiles() {
+        let apps = section("Apps", &["app:b", "app:z", "app:a", "app:c"]);
+        let favs = section("Favorites", &["app:z", "cmd:theme"]);
+        let home = build(&[section("Windows", &["w"]), favs, apps]);
+        assert_eq!(ids(&home.apps), ["app:b", "app:a", "app:c"]);
+        assert!(build(&[]).apps.is_empty());
     }
 
     #[test]
     fn notices_keep_their_section() {
         let update = section("Update", &["cmd:update"]);
-        let home = build(&[section("Windows", &["w"]), update.clone(), section("Apps", &["app:a"])], Vec::new(), 0);
+        let home = build(&[section("Windows", &["w"]), update.clone(), section("Apps", &["app:a"])]);
         assert_eq!(home.notices, [update]);
-    }
-
-    #[test]
-    fn says_how_long_ago() {
-        let now = Local::now().timestamp();
-        assert_eq!(ago(now - 10, now), "now");
-        assert_eq!(ago(now - 125, now), "2m ago");
-        assert_eq!(ago(now + 50, now), "now");
     }
 
     #[test]

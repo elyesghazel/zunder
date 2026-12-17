@@ -240,29 +240,6 @@ fn scrub_launches_in(path: &Path) -> usize {
     dropped
 }
 
-/// The newest launches, newest first, from the end of the log only: it's never trimmed, and the
-/// start screen reads it on every open.
-pub fn recent_launches() -> Vec<Entry> {
-    tail(&data_dir().join("launches.jsonl"), 32 * 1024)
-}
-
-fn tail(path: &Path, bytes: u64) -> Vec<Entry> {
-    use std::io::{Read, Seek, SeekFrom};
-    let Ok(mut f) = fs::File::open(path) else { return Vec::new() };
-    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
-    let from = len.saturating_sub(bytes);
-    let mut buf = Vec::new();
-    if f.seek(SeekFrom::Start(from)).is_err() || f.read_to_end(&mut buf).is_err() {
-        return Vec::new();
-    }
-    let text = String::from_utf8_lossy(&buf);
-    // started mid-file: the first line is cut
-    let body = if from > 0 { text.split_once('\n').map_or("", |(_, rest)| rest) } else { &text };
-    let mut entries: Vec<Entry> = parse_launches(body).collect();
-    entries.reverse();
-    entries
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -171,7 +171,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting { key: "previews", group: "Switcher", title: "Window previews", help: "window screenshots in the ALT+TAB grid" },
     Setting { key: "home", group: "Start screen", title: "Home", help: "pinned tiles, fresh codes and recent launches; off shows the plain list below" },
     Setting { key: "start_windows", group: "Start screen", title: "Show open windows", help: "plain list: open windows when the query is empty" },
-    Setting { key: "start_apps", group: "Start screen", title: "Apps shown", help: "plain list: recent and suggested apps when the query is empty" },
+    Setting { key: "start_apps", group: "Start screen", title: "Apps shown", help: "apps on the start screen, most used first, then suggested ones" },
     Setting { key: "icons", group: "Appearance", title: "App icons", help: "colored icons instead of glyphs" },
     Setting { key: "rail", group: "Appearance", title: "Side rail", help: "result types with counts and the modes on the left of the launcher" },
     Setting { key: "font", group: "Appearance", title: "Font", help: "any installed font, Nerd Fonts show the glyphs" },
